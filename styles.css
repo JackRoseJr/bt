@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#12151c;--panel:#1a1f29;--line:#2a3140;--ink:#e9ecf2;--dim:#9aa3b5;--acc:#e0533d;--acc2:#f2b34a}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
@@ -53,6 +54,6 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:6px 12px 10px;m
 .editlayer .box i{position:absolute;right:-7px;bottom:-7px;width:16px;height:16px;background:var(--acc2);border-radius:3px;cursor:nwse-resize}
 .transport{display:flex;gap:10px;align-items:center;margin-top:10px}.transport input{flex:1}#btnPlay{width:46px}
 #time{font:13px "JetBrains Mono",monospace;color:var(--dim);white-space:nowrap}
-.status{color:var(--dim);font-size:13px;min-height:1.5em}
+.status{color:var(--dim);font-size:13px;min-height:1.5em}.status.bad{color:#ff8a7a;font-weight:600}
 .foot{font-size:12px;color:var(--dim)}.foot a{color:var(--dim)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

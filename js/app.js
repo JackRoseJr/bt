@@ -5,7 +5,10 @@
   const S = { songs: [], cur: null, sheets: [], theme: 'papercut', layout: null, layoutMode: 'default', editing: false, outputs: [], playing: null, busy: false };
   const store = { get(k, d) { try { const v = localStorage.getItem('pas.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('pas.' + k, JSON.stringify(v)); } catch (e) { } } };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const status = t => { $('status').textContent = t || ''; };
+  const status = (t, bad) => { $('status').textContent = t || ''; $('status').classList.toggle('bad', !!bad); };
+  // show any unexpected error on the page instead of failing silently
+  window.addEventListener('error', e => status('Error: ' + (e.message || e.error), true));
+  window.addEventListener('unhandledrejection', e => status('Error: ' + (e.reason && e.reason.message || e.reason), true));
   const pv = $('preview'), pctx = pv.getContext('2d');
 
   // ---------- init ----------
@@ -22,16 +25,22 @@
 
   // ---------- import ----------
   const drop = $('drop');
-  ['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
-  drop.addEventListener('drop', async ev => {
-    ev.preventDefault(); const files = [];
+  // accept drops anywhere on the page (a file dropped outside the box would otherwise open in the tab)
+  ['dragenter', 'dragover'].forEach(e => window.addEventListener(e, ev => { if (ev.dataTransfer && [...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); drop.classList.add('over'); } }));
+  ['dragleave', 'dragend'].forEach(e => window.addEventListener(e, ev => { if (!ev.relatedTarget) drop.classList.remove('over'); }));
+  window.addEventListener('drop', async ev => {
+    if (!ev.dataTransfer || ![...ev.dataTransfer.types].includes('Files')) return;
+    ev.preventDefault(); drop.classList.remove('over'); const files = [];
     const walk = async entry => {
       if (entry.isFile) await new Promise(r => entry.file(f => { files.push(f); r(); }, r));
       else if (entry.isDirectory) { const rd = entry.createReader(); let batch; do { batch = await new Promise(r => rd.readEntries(r, () => r([]))); for (const e of batch) await walk(e); } while (batch.length); }
     };
-    const items = [...(ev.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
-    if (items.length) for (const it of items) await walk(it); else files.push(...ev.dataTransfer.files);
+    try {
+      const items = [...(ev.dataTransfer.items || [])].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+      const plain = [...ev.dataTransfer.files];
+      if (items.length) for (const it of items) await walk(it);
+      if (!files.length) files.push(...plain);
+    } catch (e) { files.push(...ev.dataTransfer.files); }
     addFiles(files);
   });
   $('inFiles').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
@@ -48,13 +57,31 @@
     } catch (e) { status('Examples need the page to be served over http(s) (e.g. GitHub Pages), not opened as a local file.'); }
   }
 
+  async function kindOf(f) {
+    const ext = f.name.includes('.') ? f.name.split('.').pop().toLowerCase() : '';
+    if (/^(gp|gp3|gp4|gp5|gpx)$/.test(ext)) return 'gp';
+    if (/^(mid|midi|smf|kar)$/.test(ext)) return 'mid';
+    if (ext === 'txt') return 'txt';
+    if (VP.isAudioFile(f.name) || /^audio\//.test(f.type)) return 'audio';
+    if (/^(json|ds_store|ini|db|jpg|jpeg|png|pdf|zip)$/.test(ext) || f.name.startsWith('.')) return null;
+    try {   // unknown or missing extension: look at the first bytes
+      const h = new Uint8Array(await f.slice(0, 96).arrayBuffer()), str = String.fromCharCode(...h);
+      if (str.startsWith('MThd')) return 'mid';
+      if (str.includes('GUITAR PRO') || str.startsWith('BCFZ') || str.startsWith('BCFS') || (str.startsWith('PK') && str.includes('Content/'))) return 'gp';
+      if (str.startsWith('ID3') || (h[0] === 0xff && (h[1] & 0xe0) === 0xe0) || str.startsWith('RIFF') || str.startsWith('OggS') || str.startsWith('fLaC')) return 'audio';
+    } catch (e) { }
+    return null;
+  }
   async function addFiles(files) {
-    const groups = new Map();
+    if (!files || !files.length) { status('No files were received. Pick Guitar Pro (.gp3/.gp4/.gp5/.gpx/.gp) or MIDI (.mid) files.', true); return; }
+    const groups = new Map(); let skipped = 0;
     for (const f of files) {
-      const name = f.name, base = name.replace(/\.[^.]+$/, ''), key = base.toLowerCase().trim(), ext = name.split('.').pop().toLowerCase();
+      const name = f.name, base = name.replace(/\.[^.]+$/, ''), key = base.toLowerCase().trim();
+      const kind = await kindOf(f); if (!kind) { skipped++; continue; }
+      const ext = kind === 'gp' ? 'gp' : kind === 'mid' ? 'mid' : kind === 'txt' ? 'txt' : 'audio';
       if (ext === 'txt') { const text = await f.text(); const sh = VP.parseSheets(text); if (sh.length) { const credit = (text.split('\n').slice(0, 6).find(l => /composed|produced|written|arranged/i.test(l)) || '').trim(); sh.forEach(x => x.credit = credit); S.sheets.push(...sh); status(`Song sheet: ${sh.length} songs`); } continue; }
       const g = groups.get(key) || { name: base, files: {} }; groups.set(key, g);
-      if (/^(gp|gp3|gp4|gp5|gpx)$/.test(ext)) g.files.gp = f; else if (/^midi?$/.test(ext)) g.files.mid = f; else if (VP.isAudioFile(name)) g.files.audio = f;
+      if (ext === 'gp') g.files.gp = f; else if (ext === 'mid') g.files.mid = f; else g.files.audio = f;
     }
     let added = 0;
     for (const [key, g] of groups) {
@@ -66,7 +93,8 @@
     S.songs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     renderSongs();
     if (!S.cur && S.songs.length) selectSong(S.songs[0]); else if (S.cur && S.sheets.length) { S.cur.song = null; selectSong(S.cur); }
-    if (added) status(`${added} song${added > 1 ? 's' : ''} added.`);
+    if (added) status(`${added} song${added > 1 ? 's' : ''} added.` + (skipped ? ` ${skipped} other file${skipped > 1 ? 's' : ''} skipped.` : ''));
+    else if (!S.songs.length) status(pendingAudio.size ? 'Audio received, but no Guitar Pro or MIDI file with the same name. Add the tab or MIDI too.' : 'None of those files is a Guitar Pro or MIDI file.', true);
   }
   const pendingAudio = new Map();
 
@@ -114,7 +142,7 @@
   async function selectSong(entry) {
     stopPlay(); S.cur = entry; renderSongs();
     $('placeholder').hidden = true;
-    try { await ensureSong(entry); } catch (e) { console.error(e); entry.status = 'could not read'; renderSongs(); status('Could not read this file: ' + e.message); return; }
+    try { await ensureSong(entry); } catch (e) { console.error(e); entry.status = 'could not read'; renderSongs(); status('Could not read ' + entry.name + ': ' + (e.message || e), true); return; }
     fillSongForm(); rebuild(); renderElList();
   }
 
@@ -267,7 +295,13 @@
     cancelSig = { cancel: false };
     let res;
     try { res = await VP.encodeMP4({ renderer: R, mix, w, h, fps, mbps, fileStream }, (p, t) => progress(.15 + p * .85, `${entry.name}: ${t}`), cancelSig); }
-    catch (e) { if (e.message !== 'no-webcodecs') throw e; res = await VP.recordRealtime({ renderer: R, mix, w, h, fps, mbps }, (p, t) => progress(p, `${entry.name}: ${t}`), cancelSig); }
+    catch (e) {
+      if (e.message === 'cancelled') throw e;
+      if (e.message !== 'no-webcodecs') console.warn('Fast export failed, recording in real time instead:', e);
+      if (fileStream) { try { await fileStream.abort(); } catch (x) { } }
+      status(e.message === 'no-webcodecs' ? 'This browser cannot encode MP4 quickly; recording in real time (keep this tab in front).' : 'Fast export failed (' + (e.message || e) + '); recording in real time instead (keep this tab in front).');
+      res = await VP.recordRealtime({ renderer: R, mix, w, h, fps, mbps }, (p, t) => progress(p, `${entry.name}: ${t}`), cancelSig);
+    }
     entry.status = 'done ✓'; renderSongs();
     const out = { name: res.ext === 'webm' ? name.replace(/\.mp4$/, '.webm') : name, blob: res.blob || null, saved: !!res.saved };
     S.outputs.push(out); renderOutputs();
@@ -281,7 +315,8 @@
   $('outputs').addEventListener('click', e => { const i = e.target.dataset.o; if (i != null) download(S.outputs[+i].blob, S.outputs[+i].name); });
   $('btnExport').addEventListener('click', async () => {
     if (!S.cur) return; lock(true);
-    try { await exportOne(S.cur, null, true); status('Export finished.'); } catch (e) { status(e.message === 'cancelled' ? 'Export cancelled.' : e.name === 'AbortError' ? '' : 'Export failed: ' + e.message); console.error(e); S.cur.status = ''; renderSongs(); }
+    try { const o = await exportOne(S.cur, null, true); status(o.saved ? `Saved ${o.name}.` : `Done: ${o.name} was downloaded. If your browser did not save it, press Save next to it in Export.`); }
+    catch (e) { status(e.message === 'cancelled' ? 'Export cancelled.' : e.name === 'AbortError' ? '' : 'Export failed: ' + (e.message || e), e.message !== 'cancelled'); console.error(e); S.cur.status = ''; renderSongs(); }
     lock(false);
   });
   $('btnExportAll').addEventListener('click', async () => {

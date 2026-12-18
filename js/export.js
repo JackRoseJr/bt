@@ -24,6 +24,7 @@
   VP.encodeMP4 = async function (job, onProgress, signal) {
     const { renderer, mix, w, h, fps, mbps } = job;
     const info = await VP.encoderInfo(w, h, fps, mbps); if (!info) throw new Error('no-webcodecs');
+    if (mix && !info.audio) throw new Error('no-webcodecs');   // video-only encoder: record in real time so the sound is kept
     const target = job.fileStream ? new Mp4Muxer.FileSystemWritableFileStreamTarget(job.fileStream) : new Mp4Muxer.ArrayBufferTarget();
     const muxer = new Mp4Muxer.Muxer({
       target, video: { codec: info.video.mux, width: w, height: h, frameRate: fps },
@@ -45,7 +46,8 @@
       await ae.flush(); ae.close();
     }
     const ve = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => err = e });
-    ve.configure({ codec: info.video.codec, width: w, height: h, bitrate: mbps * 1e6, framerate: fps, latencyMode: 'quality' });
+    try { ve.configure({ codec: info.video.codec, width: w, height: h, bitrate: mbps * 1e6, framerate: fps, latencyMode: 'quality' }); }
+    catch (e) { ve.configure({ codec: info.video.codec, width: w, height: h, bitrate: mbps * 1e6, framerate: fps }); }
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const ctx = cv.getContext('2d', { alpha: false });
     const frames = Math.ceil(renderer.duration * fps), t0 = performance.now();
     for (let f = 0; f < frames; f++) {
@@ -53,7 +55,7 @@
       if (err) throw err;
       ctx.setTransform(w / 1920, 0, 0, h / 1080, 0, 0); renderer.draw(ctx, f / fps);
       const vf = new VideoFrame(cv, { timestamp: Math.round(f * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      ve.encode(vf, { keyFrame: f % (fps * 2) === 0 }); vf.close();
+      try { ve.encode(vf, { keyFrame: f % (fps * 2) === 0 }); } finally { vf.close(); }
       while (ve.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 1));
       if (f % 15 === 0) {
         const el = (performance.now() - t0) / 1000, eta = el / (f + 1) * (frames - f - 1);
@@ -74,7 +76,7 @@
     const stream = cv.captureStream(fps); const ac = new AudioContext({ sampleRate: 48000 }); const dest = ac.createMediaStreamDestination();
     if (mix) { const b = ac.createBuffer(2, mix.L.length, mix.sr); b.copyToChannel(mix.L, 0); b.copyToChannel(mix.R, 1); const s = ac.createBufferSource(); s.buffer = b; s.connect(dest); job._src = s; }
     dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
-    const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+    const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
     const mime = types.find(t => root.MediaRecorder && MediaRecorder.isTypeSupported(t)); if (!mime) throw new Error('no-recorder');
     const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: (job.mbps || 8) * 1e6 }); const parts = [];
     rec.ondataavailable = e => e.data.size && parts.push(e.data);
