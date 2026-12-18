@@ -186,13 +186,21 @@
       const s0 = Math.max(0, ws - LEAD), s1 = Math.min(total, ws + CH), n = s1 - s0;
       const ctx = new OfflineAudioContext(2, n, sr), b = ctx.createBuffer(2, n, sr);
       b.copyToChannel(audio.L.subarray(s0, s1), 0); b.copyToChannel(audio.R.subarray(s0, s1), 1);
-      const src = ctx.createBufferSource(); src.buffer = b; const out = buildChain(ctx, src, P.chain, n); out.connect(ctx.destination); src.start();
+      const src = ctx.createBufferSource(); src.buffer = b; const pad = ctx.createGain(); pad.gain.value = .5; src.connect(pad); const out = buildChain(ctx, pad, P.chain, n); out.connect(ctx.destination); src.start();
       const r = await ctx.startRendering(), a = r.getChannelData(0), c = r.getChannelData(1), skip = ws - s0;
       L.set(a.subarray(skip), ws); R.set(c.subarray(skip), ws);
       onProgress && onProgress(Math.min(1, s1 / total));
     }
+    loudness(L, R);
     return { sr, L, R };
   };
+  // the compressors add make-up gain: bring the result to about -16 dB average with headroom
+  function loudness(L, R, target) {
+    let sum = 0, pk = 0, n = 0; for (let i = 0; i < L.length; i += 3) { const a = L[i], b = R[i]; sum += a * a + b * b; n += 2; pk = Math.max(pk, Math.abs(a), Math.abs(b)); }
+    const rms = Math.sqrt(sum / Math.max(1, n)); if (!rms) return; const g = Math.min((target || .15) / rms, .9 / (pk || 1));
+    for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
+  }
+  VP.loudness = loudness;
 
   // ---------- user audio ----------
   VP.decodeAudio = async function (arrayBuffer) {

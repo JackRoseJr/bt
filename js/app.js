@@ -193,7 +193,7 @@
   function fillSongForm() {
     const e = S.cur, s = e.song; $('songCard').hidden = false;
     $('fTitle').value = s.title; $('fCredits').value = (e.credits || []).join('\n');
-    $('fChart').value = VP.chartText(s); $('chordSrc').textContent = e.sheet ? '(from the song sheet)' : s.bars.some(b => b.chordSource === 'tab') ? '(from the tab)' : '(detected; edit and Apply to correct)';
+    $('fChart').value = VP.chartText(s); $('chordSrc').textContent = e.gen ? '(from the library; edit and Apply to change)' : e.sheet ? '(from the song sheet)' : s.bars.some(b => b.chordSource === 'tab') ? '(from the tab)' : '(detected; edit and Apply to correct)';
     $('fScale').value = e.opts.scaleText || s.scale;
     $('fMelody').innerHTML = `<option value="auto">Auto (soloist by section, else lead)</option>` + s.tracks.filter(t => !t.isPerc && t.notes.length).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     $('fMelody').value = String(e.opts.melody);

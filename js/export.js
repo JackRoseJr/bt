@@ -28,7 +28,7 @@
     const target = job.fileStream ? new Mp4Muxer.FileSystemWritableFileStreamTarget(job.fileStream) : new Mp4Muxer.ArrayBufferTarget();
     const muxer = new Mp4Muxer.Muxer({
       target, video: { codec: info.video.mux, width: w, height: h, frameRate: fps },
-      audio: info.audio ? { codec: info.audio.mux, numberOfChannels: 2, sampleRate: 48000 } : undefined,
+      audio: info.audio && mix ? { codec: info.audio.mux, numberOfChannels: 2, sampleRate: 48000 } : undefined,
       fastStart: job.fileStream ? false : 'in-memory', firstTimestampBehavior: 'offset'
     });
     let err = null;
