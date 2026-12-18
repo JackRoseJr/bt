@@ -4,7 +4,7 @@ Turn Guitar Pro tabs and MIDI files into chord-chart play-along videos, with eve
 
 **Live page:** once GitHub Pages is on for this repo, the app is at `https://<your-user>.github.io/<repo>/`.
 
-## Built-in library (7,000 play-alongs and lessons)
+## Built-in library (4,500 play-alongs and lessons)
 
 Everything is generated in the browser from its number, so the site stays small. Each item is a full band arrangement (drums, bass, rhythm, pad, lead) that previews, plays and exports like an imported song, and can be saved as MIDI.
 
