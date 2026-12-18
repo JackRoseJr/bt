@@ -4,6 +4,24 @@ Turn Guitar Pro tabs and MIDI files into chord-chart play-along videos, with eve
 
 **Live page:** once GitHub Pages is on for this repo, the app is at `https://<your-user>.github.io/<repo>/`.
 
+## Built-in library (7,000 play-alongs and lessons)
+
+Everything is generated in the browser from its number, so the site stays small. Each item is a full band arrangement (drums, bass, rhythm, pad, lead) that previews, plays and exports like an imported song, and can be saved as MIDI.
+
+| Category | Items |
+|---|---|
+| Andalusian cadence songs | 500 |
+| Blues progressions (12-bar, quick change, minor, 8/16-bar, jazz, funk, stop-time, Bird) | 500 |
+| Bluegrass progressions (fiddle tunes, ragtime, Mixolydian, waltz, gospel…) | 500 |
+| Jazz progressions (ii–V–I, rhythm changes, tritone subs, modal, bossa, Coltrane-style…) | 500 |
+| Rock, Pop, Funk & soul, Reggae, Metal, Country, Latin & bossa, Lo-fi, Cinematic, 80s synthwave | 50 each |
+| Scale lessons (12 scales and modes, every position, three levels) | 500 |
+| Melodic patterns (20 sequences through the scales) | 500 |
+| Interval lessons (16 intervals, string pairs, melodic / double stops / diatonic) | 500 |
+| Chord lessons (open, power, barre E/A/D shapes, 7ths, extended, triads, progressions) | 500 |
+
+Lessons alternate WATCH & LISTEN and YOUR TURN sections, show the shape to play on the fretboard with root and degree labels, list their steps and tips under "This song", and show every other instrument along the bottom. Songs show the chord shape being played on the main fretboard and the scale shape during the solo sections.
+
 ## What it does
 
 - **Import** Guitar Pro `.gp3 .gp4 .gp5 .gpx .gp` and MIDI `.mid`, one file, many files, or a whole folder (button or drag and drop). Long tabs (over 1,000 bars) work.
@@ -13,8 +31,10 @@ Turn Guitar Pro tabs and MIDI files into chord-chart play-along videos, with eve
 - **Recording or synth:** with a recording, the chart is auto-synced to it (offset and tempo cap are fitted by matching note onsets to the audio; both can be adjusted by hand). Without one, or if you choose *Built-in synth*, the score is played by the built-in synthesizer (plucked strings, amp distortion for overdriven parts, bass, keys, pads, drums, per-note bends), with EasyMix Studio's "make MIDI sound real" polish: human feel (timing, velocity and length scatter), smoothing, instrument body, slow volume drift, a real room, glue, and its presets (Concert Hall, Cozy Warm Room, Live Band Feel, Wide Orchestral, Vintage Synth on Tape). Per-track volume and mute for the synth.
 - **Instruments on screen:** a fretboard for each fretted track with its own tuning and string count (7-string, drop tunings, 4/5-string bass, capo), showing the notes sounding now, the next notes as closing rings, and a fading trail; bends lift the note and show ↑½ / ↑full, slides travel, harmonics are diamonds, dead notes ×, tapping, palm mute, hammer-on/pull-off and vibrato are marked. Keys and synths get a keyboard, drums a kit that flashes on each hit. The default view is the main fretboard with the auto melody (the soloist named by the section, else the lead) and faint chord-tone markers.
 - **Layout:** *Edit layout on the preview* lets you drag and resize every element; show or hide elements, add a panel for any track, switch a panel between fretboard/keyboard/drum kit, or press *Show every instrument*. Layouts can be saved to and loaded from a file and are remembered in the browser.
-- **99 looks**, one for each Lemo-Opuscar style (Red Paper-cut is the default). Add or tune a look by editing its row in `js/styles99.js` (or a hand-built theme in `js/themes.js`).
-- **Export MP4** at 1080p or 720p, 24/30/60 fps, faster than real time with WebCodecs (H.264 video; AAC or Opus audio, whichever the browser can encode). Long videos stream straight to disk in Chrome and Edge. *Export all* renders every song in the list, into a folder you pick (Chrome/Edge) or as downloads plus *Save all as ZIP*. Browsers without WebCodecs record the preview in real time instead.
+- **99 looks**, one for each Lemo-Opuscar style (Red Paper-cut is the default), plus **Polished**, a clean, high-contrast studio look. A text-size slider enlarges all lettering on the video.
+- **Instruments:** choose which tracks you hear (built-in synth) and which get a panel on screen. **Fretboard options** per panel: number of frets, note names / scale degrees / none, chord shapes, scale shapes, trail, next-note rings, left-handed.
+- **Reset all** (top bar) clears songs, layouts and settings. Add or tune a look by editing its row in `js/styles99.js` (or a hand-built theme in `js/themes.js`).
+- **Export MP4** at 720p (default and fast: a 3–4 minute song takes well under 5 minutes in Chrome or Edge) or 1080p, 24/30/60 fps, faster than real time with WebCodecs (H.264 video; AAC or Opus audio, whichever the browser can encode). Long videos stream straight to disk in Chrome and Edge. *Export all* renders every song in the list, into a folder you pick (Chrome/Edge) or as downloads plus *Save all as ZIP*. Browsers without WebCodecs record the preview in real time instead.
 
 Best in a current Chrome or Edge on a desktop computer.
 
@@ -40,6 +60,7 @@ python3 -m http.server 8000      # then open http://localhost:8000
 | `js/themes.js`, `js/styles99.js` | the 99 looks |
 | `js/render.js` | the video frame renderer and instrument panels |
 | `js/export.js` | MP4 export (WebCodecs + mp4-muxer) and the real-time fallback |
+| `js/library.js` | the built-in library: theory, chord voicings, scale shapes, band styles, arranger, melody writer, catalogs |
 | `js/app.js` | the interface |
 | `js/alphaTab.js` | alphaTab 1.9.0, with its importer's bar/beat/track safety limits raised so long tabs load |
 | `js/vendor/` | @tonejs/midi 2.0.28, mp4-muxer 5.2.2, JSZip 3.10.1 |
