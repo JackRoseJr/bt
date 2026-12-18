@@ -140,7 +140,7 @@
   const tick = () => new Promise(r => setTimeout(r, 0));
 
   async function selectSong(entry) {
-    stopPlay(); S.cur = entry; renderSongs();
+    stopPlay(); S.cur = entry; seekT = 0; renderSongs();
     $('placeholder').hidden = true;
     try { await ensureSong(entry); } catch (e) { console.error(e); entry.status = 'could not read'; renderSongs(); status('Could not read ' + entry.name + ': ' + (e.message || e), true); return; }
     fillSongForm(); rebuild(); renderElList();
@@ -192,7 +192,7 @@
     S.R = makeRenderer(S.cur);
     $('btnPlay').disabled = false; $('seek').disabled = false;
     if (S.editing) drawEditBoxes();
-    drawAt(seekT || 4.2);
+    drawAt(seekT || S.R.OFF + 1);
   }
   async function ensureFonts() { const t = VP.themeById(S.theme); try { await Promise.all([t.f.title(40), t.f.label(40), t.f.labelB(40), t.f.chord(40)].map(f => document.fonts.load(f, 'AbcG#7♭'))); } catch (e) { } }
   function drawAt(t) { if (!S.R) return; seekT = t; pctx.setTransform(1, 0, 0, 1, 0, 0); S.R.draw(pctx, t); $('seek').value = Math.round(t / S.R.duration * 1000); $('time').textContent = `${VP.fmtTime(t)} / ${VP.fmtTime(S.R.duration)}`; }
