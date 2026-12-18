@@ -1,0 +1,307 @@
+/* Play-Along Studio: UI wiring (import, batch, song settings, preview, layout editor, export). */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const S = { songs: [], cur: null, sheets: [], theme: 'papercut', layout: null, layoutMode: 'default', editing: false, outputs: [], playing: null, busy: false };
+  const store = { get(k, d) { try { const v = localStorage.getItem('pas.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('pas.' + k, JSON.stringify(v)); } catch (e) { } } };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const status = t => { $('status').textContent = t || ''; };
+  const pv = $('preview'), pctx = pv.getContext('2d');
+
+  // ---------- init ----------
+  VP.THEMES.forEach(t => $('fTheme').insertAdjacentHTML('beforeend', `<option value="${t.id}">${t.num ? t.num + ' · ' : ''}${esc(t.name)}${t.id === 'papercut' ? ' (default)' : ''}</option>`));
+  VP.POLISH.forEach(p => $('fPolish').insertAdjacentHTML('beforeend', `<option value="${p.id}">${esc(p.name)}</option>`));
+  S.theme = store.get('theme', 'papercut'); $('fTheme').value = S.theme;
+  S.layout = store.get('layout', null) || VP.defaultLayout(); S.layoutMode = store.get('layoutMode', 'default');
+  ['fRes', 'fFps', 'fBitrate'].forEach(id => { const v = store.get(id, null); if (v) $(id).value = v; $(id).addEventListener('change', () => { store.set(id, $(id).value); encInfo(); }); });
+  encInfo();
+  async function encInfo() {
+    const w = +$('fRes').value, h = w === 1920 ? 1080 : 720, i = await VP.encoderInfo(w, h, +$('fFps').value, +$('fBitrate').value);
+    $('encInfo').textContent = i ? `Fast export: ${i.video.name} video${i.audio ? ' + ' + i.audio.name + ' audio' : ''} in MP4.` + ('showSaveFilePicker' in window ? ' Long videos stream straight to disk.' : '') : 'This browser has no WebCodecs: export records the preview in real time (use Chrome or Edge for fast MP4 export).';
+  }
+
+  // ---------- import ----------
+  const drop = $('drop');
+  ['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', async ev => {
+    ev.preventDefault(); const files = [];
+    const walk = async entry => {
+      if (entry.isFile) await new Promise(r => entry.file(f => { files.push(f); r(); }, r));
+      else if (entry.isDirectory) { const rd = entry.createReader(); let batch; do { batch = await new Promise(r => rd.readEntries(r, () => r([]))); for (const e of batch) await walk(e); } while (batch.length); }
+    };
+    const items = [...(ev.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    if (items.length) for (const it of items) await walk(it); else files.push(...ev.dataTransfer.files);
+    addFiles(files);
+  });
+  $('inFiles').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('inFolder').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('ex1').addEventListener('click', () => loadExample('0081 Nocturne Op. 9 No. 2 Changes Jazz Trio - Eb Major'));
+  $('ex2').addEventListener('click', () => loadExample('0095 Prelude Op. 28 No. 4 in E minor Changes Metal - E Minor'));
+  async function loadExample(base) {
+    try {
+      status('Loading example…');
+      const get = async (path, name) => { const r = await fetch(path); if (!r.ok) throw new Error(path); return new File([await r.blob()], name); };
+      const enc = encodeURIComponent;
+      const files = await Promise.all([get(`examples/${enc(base)}.gp3`, base + '.gp3'), get(`examples/${enc(base)}.mid`, base + '.mid'), get(`examples/${enc(base)}.mp3`, base + '.mp3'), get('examples/Song%20Sheet.txt', 'Song Sheet.txt')]);
+      await addFiles(files);
+    } catch (e) { status('Examples need the page to be served over http(s) (e.g. GitHub Pages), not opened as a local file.'); }
+  }
+
+  async function addFiles(files) {
+    const groups = new Map();
+    for (const f of files) {
+      const name = f.name, base = name.replace(/\.[^.]+$/, ''), key = base.toLowerCase().trim(), ext = name.split('.').pop().toLowerCase();
+      if (ext === 'txt') { const text = await f.text(); const sh = VP.parseSheets(text); if (sh.length) { const credit = (text.split('\n').slice(0, 6).find(l => /composed|produced|written|arranged/i.test(l)) || '').trim(); sh.forEach(x => x.credit = credit); S.sheets.push(...sh); status(`Song sheet: ${sh.length} songs`); } continue; }
+      const g = groups.get(key) || { name: base, files: {} }; groups.set(key, g);
+      if (/^(gp|gp3|gp4|gp5|gpx)$/.test(ext)) g.files.gp = f; else if (/^midi?$/.test(ext)) g.files.mid = f; else if (VP.isAudioFile(name)) g.files.audio = f;
+    }
+    let added = 0;
+    for (const [key, g] of groups) {
+      let entry = S.songs.find(s => s.key === key);
+      if (!entry) { if (!g.files.gp && !g.files.mid) { const other = S.songs.find(s => s.key === key); if (!other) { pendingAudio.set(key, g.files.audio); continue; } } entry = { key, name: g.name, files: {}, opts: { offset: 0, cap: 0, melody: 'auto', polish: 'real', polishRec: false, human: 35 }, status: '' }; S.songs.push(entry); added++; }
+      Object.assign(entry.files, g.files); if (!entry.files.audio && pendingAudio.has(key)) entry.files.audio = pendingAudio.get(key);
+      entry.song = null; entry.mix = null;
+    }
+    S.songs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    renderSongs();
+    if (!S.cur && S.songs.length) selectSong(S.songs[0]); else if (S.cur && S.sheets.length) { S.cur.song = null; selectSong(S.cur); }
+    if (added) status(`${added} song${added > 1 ? 's' : ''} added.`);
+  }
+  const pendingAudio = new Map();
+
+  function renderSongs() {
+    $('songCount').textContent = S.songs.length ? `(${S.songs.length})` : '';
+    $('songs').innerHTML = S.songs.length ? S.songs.map((s, i) => `<li data-i="${i}" class="${s === S.cur ? 'sel' : ''}"><span class="nm" title="${esc(s.name)}">${esc(s.name)}</span><span class="tags">${[s.files.gp ? 'TAB' : '', s.files.mid ? 'MIDI' : '', s.files.audio ? 'AUDIO' : '', sheetFor(s) ? 'SHEET' : ''].filter(Boolean).join(' · ')}</span>${s.status ? `<span class="st">${esc(s.status)}</span>` : ''}</li>`).join('') : '<li class="empty">No songs yet.</li>';
+    const any = S.songs.length > 0; $('btnExport').disabled = !any; $('btnExportAll').disabled = S.songs.length < 1;
+  }
+  $('songs').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if (li) selectSong(S.songs[+li.dataset.i]); });
+
+  function sheetFor(entry) {
+    if (!S.sheets.length) return null;
+    const m = /^(\d{1,4})\b/.exec(entry.name); if (m) { const n = parseInt(m[1], 10); const s = S.sheets.find(x => parseInt(x.num, 10) === n); if (s) return s; }
+    const nm = entry.name.toLowerCase(); return S.sheets.find(x => nm.includes(x.title.toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim().split(' - ')[0])) || null;
+  }
+
+  // ---------- loading a song ----------
+  async function ensureSong(entry) {
+    if (entry.song) return entry.song;
+    entry.status = 'loading…'; renderSongs();
+    let song;
+    if (entry.files.gp) {
+      song = VP.load(await entry.files.gp.arrayBuffer(), entry.files.gp.name);
+      if (entry.files.mid) { try { VP.mergeTiming(song, VP.load(await entry.files.mid.arrayBuffer(), entry.files.mid.name)); } catch (e) { console.warn(e); } }
+    } else song = VP.load(await entry.files.mid.arrayBuffer(), entry.files.mid.name);
+    const sh = sheetFor(entry);
+    if (sh) { song.applySheet(sh); song.indexSections(); song.buildMelody(); entry.sheet = sh; }
+    song.title = entry.opts.title || cleanTitle(entry.name, sh);
+    entry.credits = entry.opts.credits || [sh && sh.credit ? sh.credit : (song.artist ? 'Music: ' + song.artist : ''), ''].filter(Boolean);
+    if (entry.files.audio && !entry.audio) {
+      entry.status = 'decoding audio…'; renderSongs();
+      try { entry.audio = await VP.decodeAudio(await entry.files.audio.arrayBuffer()); } catch (e) { console.warn(e); entry.audio = null; status('Could not decode ' + entry.files.audio.name); }
+      if (entry.audio && !entry.synced) { entry.status = 'syncing…'; renderSongs(); await tick(); syncEntry(entry, song); }
+    }
+    entry.song = song; entry.status = ''; renderSongs();
+    return song;
+  }
+  function syncEntry(entry, song) {
+    const r = VP.autoSync(song, entry.audio), maxBpm = Math.max(...song.tempos.map(t => t.bpm));
+    entry.opts.offset = +r.offset.toFixed(2); entry.opts.cap = r.cap && r.cap < maxBpm - .5 ? r.cap : 0; entry.synced = true;
+  }
+  function cleanTitle(name, sh) { if (sh) return sh.title.replace(/\s+-\s+[A-G][b#]?\s+(Major|Minor)$/i, '').trim(); return name.replace(/^\d+\s+/, '').replace(/_/g, ' ').replace(/^\S+\s+-\s+/, m => m.includes('Buckethead') ? '' : m).trim(); }
+  const tick = () => new Promise(r => setTimeout(r, 0));
+
+  async function selectSong(entry) {
+    stopPlay(); S.cur = entry; renderSongs();
+    $('placeholder').hidden = true;
+    try { await ensureSong(entry); } catch (e) { console.error(e); entry.status = 'could not read'; renderSongs(); status('Could not read this file: ' + e.message); return; }
+    fillSongForm(); rebuild(); renderElList();
+  }
+
+  function fillSongForm() {
+    const e = S.cur, s = e.song; $('songCard').hidden = false;
+    $('fTitle').value = s.title; $('fCredits').value = (e.credits || []).join('\n');
+    $('fChart').value = VP.chartText(s); $('chordSrc').textContent = e.sheet ? '(from the song sheet)' : s.bars.some(b => b.chordSource === 'tab') ? '(from the tab)' : '(detected; edit and Apply to correct)';
+    $('fScale').value = e.opts.scaleText || s.scale;
+    $('fMelody').innerHTML = `<option value="auto">Auto (soloist by section, else lead)</option>` + s.tracks.filter(t => !t.isPerc && t.notes.length).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    $('fMelody').value = String(e.opts.melody);
+    $('fOffset').value = e.opts.offset; $('fCap').value = e.opts.cap || 0; $('fHuman').value = e.opts.human; $('fPolish').value = e.opts.polish; $('fPolishRec').checked = e.opts.polishRec; $('fSource').value = e.opts.source || 'rec'; $('fSource').disabled = !e.audio;
+    $('audioInfo').textContent = e.audio ? `Recording: ${e.files.audio.name} (${VP.fmtTime(e.audio.L.length / e.audio.sr)}). Synced${e.opts.cap ? `, plays at most ${e.opts.cap} BPM` : ''}, starts at ${e.opts.offset}s.` : 'No recording: the built-in synth plays the score (realism by EasyMix polish).';
+    $('mixer').innerHTML = e.audio ? '' : s.tracks.filter(t => t.notes.length).map(t => `<div class="tr"><span>${esc(t.name)}</span><input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-t="${t.id}"><label class="chk"><input type="checkbox" data-m="${t.id}" ${t.mute ? '' : 'checked'}> on</label></div>`).join('');
+    const tracks = s.tracks.filter(t => t.notes.length);
+    $('addTrack').innerHTML = `<option value="melody">Melody (auto)</option>` + tracks.map(t => `<option value="${t.id}">${esc(t.name)} · ${t.view === 'fret' ? (t.tuning.length + '-string') : t.view}</option>`).join('');
+  }
+  $('mixer').addEventListener('input', e => { const s = S.cur && S.cur.song; if (!s) return; const t = s.tracks.find(x => x.id === +(e.target.dataset.t ?? e.target.dataset.m)); if (!t) return; if (e.target.dataset.t != null) t.volume = e.target.value / 100; else t.mute = !e.target.checked; S.cur.mix = null; S.cur.synth = null; });
+
+  ['fTitle', 'fCredits', 'fScale'].forEach(id => $(id).addEventListener('input', () => { const e = S.cur; if (!e) return; e.opts.title = $('fTitle').value; e.song.title = e.opts.title; e.credits = $('fCredits').value.split('\n').filter(Boolean); e.opts.credits = e.credits; e.opts.scaleText = $('fScale').value; rebuild(); }));
+  $('fMelody').addEventListener('change', () => { const e = S.cur; e.opts.melody = $('fMelody').value; e.song.buildMelody(e.opts.melody === 'auto' ? undefined : +e.opts.melody); rebuild(); });
+  ['fOffset', 'fCap'].forEach(id => $(id).addEventListener('change', () => { const e = S.cur; e.opts.offset = +$('fOffset').value || 0; e.opts.cap = +$('fCap').value || 0; e.mix = null; rebuild(); }));
+  $('fHuman').addEventListener('change', () => { S.cur.opts.human = +$('fHuman').value; S.cur.synth = null; S.cur.mix = null; });
+  $('fPolish').addEventListener('change', () => { S.cur.opts.polish = $('fPolish').value; S.cur.synth = null; S.cur.mix = null; });
+  $('fSource').addEventListener('change', () => { S.cur.opts.source = $('fSource').value; S.cur.mix = null; rebuild(); });
+  $('inAudio').addEventListener('change', async ev => { const f = ev.target.files[0]; ev.target.value = ''; const e = S.cur; if (!f || !e) return; stopPlay();
+    status('Decoding ' + f.name + '…'); try { e.files.audio = f; e.audio = await VP.decodeAudio(await f.arrayBuffer()); e.synced = false; status('Syncing…'); await tick(); syncEntry(e, e.song); e.opts.source = 'rec'; e.mix = null; fillSongForm(); rebuild(); renderSongs(); status('Recording attached and synced.'); } catch (err) { status('Could not decode ' + f.name); } });
+  $('fPolishRec').addEventListener('change', () => { S.cur.opts.polishRec = $('fPolishRec').checked; S.cur.mix = null; });
+  $('fCountIn').addEventListener('change', () => { S.songs.forEach(s => s.mix = null); rebuild(); });
+  $('btnSync').addEventListener('click', async () => { const e = S.cur; if (!e || !e.audio) { status('Add an MP3 or WAV with the same name to sync to it.'); return; } status('Syncing…'); await tick(); syncEntry(e, e.song); e.mix = null; fillSongForm(); rebuild(); status('Synced to the recording.'); });
+  $('btnApplyChart').addEventListener('click', () => { const s = S.cur.song; s.applyChart(VP.parseChart($('fChart').value)); s.indexSections(); s.buildMelody(S.cur.opts.melody === 'auto' ? undefined : +S.cur.opts.melody); rebuild(); status('Chart applied.'); });
+  $('btnDetect').addEventListener('click', () => { const s = S.cur.song; s.detectChords(); $('fChart').value = VP.chartText(s); rebuild(); });
+
+  // ---------- renderer ----------
+  function layoutFor(entry) { return S.layoutMode === 'all' ? VP.allInstrumentsLayout(entry.song) : S.layout; }
+  function makeRenderer(entry) {
+    const s = entry.song, b0 = s.bars[0], bpm = Math.round(Math.min(s.tempos[0].bpm, (useRec(entry) && entry.opts.cap) || 1e9));
+    return new VP.Renderer(s, {
+      theme: S.theme, layout: layoutFor(entry), cap: useRec(entry) ? entry.opts.cap || 0 : 0, scale: 1, offset: useRec(entry) ? entry.opts.offset : 0, countIn: $('fCountIn').checked,
+      audioDur: useRec(entry) ? entry.audio.L.length / entry.audio.sr - (entry.opts.offset || 0) : 0,
+      info: `KEY OF ${s.key.name.toUpperCase()}  ·  ${bpm} BPM  ·  ${b0.num}/${b0.den}`, scaleText: entry.opts.scaleText || s.scale,
+      credits: [`"${s.title}"`].concat(entry.credits || [], [`Look: Lemo-Opuscar "${VP.themeById(S.theme).name}" style`])
+    });
+  }
+  let seekT = 0;
+  function rebuild() {
+    if (!S.cur || !S.cur.song) return;
+    S.R = makeRenderer(S.cur);
+    $('btnPlay').disabled = false; $('seek').disabled = false;
+    if (S.editing) drawEditBoxes();
+    drawAt(seekT || 4.2);
+  }
+  async function ensureFonts() { const t = VP.themeById(S.theme); try { await Promise.all([t.f.title(40), t.f.label(40), t.f.labelB(40), t.f.chord(40)].map(f => document.fonts.load(f, 'AbcG#7♭'))); } catch (e) { } }
+  function drawAt(t) { if (!S.R) return; seekT = t; pctx.setTransform(1, 0, 0, 1, 0, 0); S.R.draw(pctx, t); $('seek').value = Math.round(t / S.R.duration * 1000); $('time').textContent = `${VP.fmtTime(t)} / ${VP.fmtTime(S.R.duration)}`; }
+  $('seek').addEventListener('input', () => { if (!S.R) return; const t = $('seek').value / 1000 * S.R.duration; if (S.playing) { stopPlay(); drawAt(t); startPlay(); } else drawAt(t); });
+  $('fTheme').addEventListener('change', async () => { S.theme = $('fTheme').value; store.set('theme', S.theme); await ensureFonts(); rebuild(); });
+
+  // ---------- audio ----------
+  async function sourceAudio(entry, onP) {
+    if (useRec(entry)) return entry.opts.polishRec ? VP.polishAudio(entry.audio, entry.opts.polish, onP) : entry.audio;
+    if (!entry.synth) {
+      entry.song.humanize = entry.opts.human / 100;
+      const sec = VP.makeTiming(entry.song.tempos, 0, 1);
+      const raw = await VP.renderSynth(entry.song, sec, p => onP && onP(p * .7, 'Playing the score with the built-in synth…'));
+      entry.synth = await VP.polishAudio(raw, entry.opts.polish, p => onP && onP(.7 + p * .3, 'Adding realism (EasyMix polish)…'));
+    }
+    return entry.synth;
+  }
+  function useRec(entry) { return entry.audio && entry.opts.source !== 'synth'; }
+  async function ensureMix(entry, R, onP) {
+    if (entry.mix && entry.mixFor === R.OFF + ':' + R.duration) return entry.mix;
+    const a = await sourceAudio(entry, onP);
+    const startPad = entry.audio ? 0 : 0;
+    entry.mix = VP.buildMix(a, VP.PRE, R.countIn, R.nb, R.beatSec, R.duration - R.OFF + startPad);
+    entry.mixFor = R.OFF + ':' + R.duration;
+    return entry.mix;
+  }
+  $('btnPlay').addEventListener('click', () => S.playing ? stopPlay() : startPlay());
+  async function startPlay() {
+    if (!S.R || S.busy) return;
+    const entry = S.cur, R = S.R;
+    S.busy = true; $('btnPlay').textContent = '…';
+    const mix = await ensureMix(entry, R, (p, txt) => status(`${txt || 'Preparing audio…'} ${Math.round(p * 100)}%`)); S.busy = false; status('');
+    const ac = new AudioContext({ sampleRate: mix.sr }); const b = ac.createBuffer(2, mix.L.length, mix.sr); b.copyToChannel(mix.L, 0); b.copyToChannel(mix.R, 1);
+    const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination);
+    const from = seekT >= R.duration - .1 ? 0 : seekT, at = ac.currentTime + .05; src.start(at, from);
+    S.playing = { ac, src, at, from }; $('btnPlay').textContent = '❚❚';
+    const loop = () => { if (!S.playing) return; const t = S.playing.from + (ac.currentTime - S.playing.at); if (t >= R.duration) { stopPlay(); return; } drawAt(Math.max(0, t)); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+  function stopPlay() { if (S.playing) { try { S.playing.src.stop(); S.playing.ac.close(); } catch (e) { } S.playing = null; } $('btnPlay').textContent = '▶'; }
+  document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); $('btnPlay').click(); } });
+
+  // ---------- layout editor ----------
+  const NAMES = { header: 'Title & section', chord: 'Current chord', tones: 'Chord tones', beats: 'Beat lights', chart: 'Section chart', nextSection: 'Next section', melodyLabel: 'Melody label', scale: 'Scale hint' };
+  function elName(e) { if (!e.id.startsWith('panel:')) return NAMES[e.id] || e.id; if (e.track === 'melody') return 'Fretboard · melody'; const t = S.cur && S.cur.song && S.cur.song.tracks.find(x => x.id === e.track); return (t ? t.name : 'Track ' + e.track) + ' · ' + (e.view || (t && t.view)); }
+  function curLayout() { return S.R ? S.R.layout : S.layout; }
+  function commitLayout(l) { S.layout = l; S.layoutMode = 'custom'; store.set('layout', l); store.set('layoutMode', 'custom'); if (S.R) S.R.setLayout(l); drawAt(seekT); renderElList(); if (S.editing) drawEditBoxes(); }
+  function renderElList() {
+    const L = curLayout(); if (!L) return;
+    $('elList').innerHTML = L.map((e, i) => `<div class="el" data-i="${i}"><label><input type="checkbox" data-on ${e.on ? 'checked' : ''}>${esc(elName(e))}</label>${e.id.startsWith('panel:') ? `<span><select data-view><option value="fret">fretboard</option><option value="piano">keyboard</option><option value="drums">drum kit</option></select> <label title="Faint chord-tone markers"><input type="checkbox" data-tones ${e.tones ? 'checked' : ''}>tones</label> <button data-del aria-label="Remove">×</button></span>` : ''}</div>`).join('');
+    L.forEach((e, i) => { if (e.id.startsWith('panel:')) { const sel = $('elList').querySelector(`[data-i="${i}"] select`); const t = S.cur && S.cur.song && S.cur.song.tracks.find(x => x.id === e.track); sel.value = e.view || (t ? t.view : 'fret'); } });
+  }
+  $('elList').addEventListener('change', ev => { const row = ev.target.closest('.el'); if (!row) return; const L = curLayout().map(x => ({ ...x })), e = L[+row.dataset.i];
+    if (ev.target.hasAttribute('data-on')) e.on = ev.target.checked; if (ev.target.hasAttribute('data-view')) e.view = ev.target.value; if (ev.target.hasAttribute('data-tones')) e.tones = ev.target.checked; commitLayout(L); });
+  $('elList').addEventListener('click', ev => { if (!ev.target.hasAttribute('data-del')) return; const row = ev.target.closest('.el'); const L = curLayout().filter((_, i) => i !== +row.dataset.i); commitLayout(L); });
+  $('btnAddPanel').addEventListener('click', () => { if (!S.cur) return; const v = $('addTrack').value, L = curLayout().map(x => ({ ...x })); const tr = v === 'melody' ? null : S.cur.song.tracks.find(t => t.id === +v);
+    L.push({ id: 'panel:' + v + ':' + Date.now(), x: 160, y: 700, w: 1600, h: 300, on: true, track: v === 'melody' ? 'melody' : +v, view: tr ? tr.view : 'fret', tones: false, title: true }); commitLayout(L); });
+  $('btnDefault').addEventListener('click', () => { S.layoutMode = 'default'; store.set('layoutMode', 'default'); S.layout = VP.defaultLayout(); store.set('layout', S.layout); rebuild(); renderElList(); });
+  $('btnAll').addEventListener('click', () => { if (!S.cur) return; S.layoutMode = 'all'; store.set('layoutMode', 'all'); rebuild(); renderElList(); status('Every instrument is shown. In a batch, each song gets its own instrument panels.'); });
+  $('btnSaveLayout').addEventListener('click', () => download(new Blob([JSON.stringify(curLayout(), null, 1)], { type: 'application/json' }), 'play-along-layout.json'));
+  $('inLayout').addEventListener('change', async e => { try { const l = JSON.parse(await e.target.files[0].text()); if (Array.isArray(l)) commitLayout(l); } catch (err) { status('That file is not a layout.'); } e.target.value = ''; });
+  $('btnEdit').addEventListener('click', () => { S.editing = !S.editing; $('btnEdit').setAttribute('aria-pressed', S.editing); $('editLayer').hidden = !S.editing; if (S.editing) drawEditBoxes(); });
+  function drawEditBoxes() {
+    const L = curLayout(), lay = $('editLayer');
+    lay.innerHTML = L.map((e, i) => `<div class="box ${e.on ? '' : 'off'}" data-i="${i}" style="left:${e.x / 19.2}%;top:${e.y / 10.8}%;width:${e.w / 19.2}%;height:${e.h / 10.8}%"><span>${esc(elName(e))}</span><i data-r></i></div>`).join('');
+  }
+  let drag = null;
+  $('editLayer').addEventListener('pointerdown', ev => {
+    const box = ev.target.closest('.box'); if (!box) return; ev.preventDefault(); box.setPointerCapture(ev.pointerId);
+    const L = curLayout().map(x => ({ ...x })), e = L[+box.dataset.i], rect = $('viewport').getBoundingClientRect();
+    drag = { L, e, box, mode: ev.target.hasAttribute('data-r') ? 'r' : 'm', x0: ev.clientX, y0: ev.clientY, o: { ...e }, k: 1920 / rect.width };
+  });
+  $('editLayer').addEventListener('pointermove', ev => {
+    if (!drag) return; const dx = (ev.clientX - drag.x0) * drag.k, dy = (ev.clientY - drag.y0) * drag.k, e = drag.e, o = drag.o, snap = v => Math.round(v / 10) * 10;
+    if (drag.mode === 'm') { e.x = snap(Math.max(-o.w / 2, Math.min(1920 - o.w / 2, o.x + dx))); e.y = snap(Math.max(-o.h / 2, Math.min(1080 - o.h / 2, o.y + dy))); }
+    else { e.w = snap(Math.max(60, o.w + dx)); e.h = snap(Math.max(30, o.h + dy)); }
+    Object.assign(drag.box.style, { left: e.x / 19.2 + '%', top: e.y / 10.8 + '%', width: e.w / 19.2 + '%', height: e.h / 10.8 + '%' });
+    if (S.R) { S.R.setLayout(drag.L); drawAt(seekT); }
+  });
+  $('editLayer').addEventListener('pointerup', () => { if (drag) { commitLayout(drag.L); drag = null; } });
+
+  // ---------- export ----------
+  let cancelSig = null;
+  $('btnCancel').addEventListener('click', () => { if (cancelSig) cancelSig.cancel = true; });
+  function progress(p, txt) { $('progress').hidden = false; $('progress').querySelector('i').style.width = Math.round(p * 100) + '%'; $('progress').querySelector('span').textContent = txt || ''; }
+  function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000); }
+  const safe = s => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  async function exportOne(entry, dirHandle, single) {
+    stopPlay(); await ensureSong(entry); await ensureFonts();
+    const R = makeRenderer(entry), w = +$('fRes').value, h = w === 1920 ? 1080 : 720, fps = +$('fFps').value, mbps = +$('fBitrate').value;
+    const name = safe(entry.name) + ' play-along.mp4';
+    entry.status = 'preparing audio…'; renderSongs();
+    const mix = await ensureMix(entry, R, (p, t) => progress(p * .15, (t || 'Audio') + ' ' + Math.round(p * 100) + '%'));
+    let fileStream = null;
+    try {
+      if (dirHandle) { const fh = await dirHandle.getFileHandle(name, { create: true }); fileStream = await fh.createWritable(); }
+      else if (single && 'showSaveFilePicker' in window && R.duration > 240) { const fh = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }] }); fileStream = await fh.createWritable(); }
+    } catch (e) { if (e.name === 'AbortError') throw e; fileStream = null; }
+    entry.status = 'exporting…'; renderSongs();
+    cancelSig = { cancel: false };
+    let res;
+    try { res = await VP.encodeMP4({ renderer: R, mix, w, h, fps, mbps, fileStream }, (p, t) => progress(.15 + p * .85, `${entry.name}: ${t}`), cancelSig); }
+    catch (e) { if (e.message !== 'no-webcodecs') throw e; res = await VP.recordRealtime({ renderer: R, mix, w, h, fps, mbps }, (p, t) => progress(p, `${entry.name}: ${t}`), cancelSig); }
+    entry.status = 'done ✓'; renderSongs();
+    const out = { name: res.ext === 'webm' ? name.replace(/\.mp4$/, '.webm') : name, blob: res.blob || null, saved: !!res.saved };
+    S.outputs.push(out); renderOutputs();
+    if (out.blob && single) download(out.blob, out.name);
+    entry.mix = null; return out;
+  }
+  function renderOutputs() {
+    $('outputs').innerHTML = S.outputs.map((o, i) => `<li><span>${esc(o.name)}</span>${o.blob ? `<button class="link" data-o="${i}">Save</button>` : '<span class="hint">saved to disk</span>'}</li>`).join('');
+    $('btnZip').disabled = !S.outputs.some(o => o.blob);
+  }
+  $('outputs').addEventListener('click', e => { const i = e.target.dataset.o; if (i != null) download(S.outputs[+i].blob, S.outputs[+i].name); });
+  $('btnExport').addEventListener('click', async () => {
+    if (!S.cur) return; lock(true);
+    try { await exportOne(S.cur, null, true); status('Export finished.'); } catch (e) { status(e.message === 'cancelled' ? 'Export cancelled.' : e.name === 'AbortError' ? '' : 'Export failed: ' + e.message); console.error(e); S.cur.status = ''; renderSongs(); }
+    lock(false);
+  });
+  $('btnExportAll').addEventListener('click', async () => {
+    if (!S.songs.length) return; let dir = null;
+    if ('showDirectoryPicker' in window) { try { dir = await window.showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }
+    lock(true); let n = 0;
+    for (const entry of S.songs) {
+      try { await exportOne(entry, dir, false); n++; entry.song = entry.song; } catch (e) { if (e.message === 'cancelled') break; console.error(e); entry.status = 'failed'; renderSongs(); }
+      if (!dir) { entry.synth = null; }
+    }
+    lock(false); status(`${n} video${n === 1 ? '' : 's'} exported${dir ? ' to the folder you chose' : '; save them below or as one ZIP'}.`);
+  });
+  $('btnZip').addEventListener('click', async () => {
+    const zip = new JSZip(); S.outputs.filter(o => o.blob).forEach(o => zip.file(o.name, o.blob));
+    status('Building ZIP…'); const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, m => progress(m.percent / 100, 'ZIP ' + Math.round(m.percent) + '%'));
+    download(blob, 'play-along videos.zip'); status('');
+  });
+  function lock(on) { ['btnExport', 'btnExportAll', 'btnPlay'].forEach(id => $(id).disabled = on); $('progress').hidden = !on; if (!on) { $('btnExport').disabled = !S.songs.length; $('btnExportAll').disabled = !S.songs.length; $('btnPlay').disabled = !S.R; } }
+
+  // first paint
+  (async () => { await ensureFonts(); pctx.fillStyle = '#000'; pctx.fillRect(0, 0, 1920, 1080); })();
+  window.PAS = S;   // for debugging
+})();
