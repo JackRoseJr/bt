@@ -103,7 +103,7 @@
 
   function renderSongs() {
     $('songCount').textContent = S.songs.length ? `(${S.songs.length})` : '';
-    $('songs').innerHTML = S.songs.length ? S.songs.map((s, i) => `<li data-i="${i}" class="${s === S.cur ? 'sel' : ''}"><span class="nm" title="${esc(s.name)}">${esc(s.name)}</span><span class="tags">${s.gen ? 'LIBRARY · ' + esc(VP.LIB.cats.find(c => c.id === s.gen.cat).short.toUpperCase()) : [s.files.gp ? 'TAB' : '', s.files.mid ? 'MIDI' : '', s.files.audio ? 'AUDIO' : '', sheetFor(s) ? 'SHEET' : ''].filter(Boolean).join(' · ')}</span>${s.status ? `<span class="st">${esc(s.status)}</span>` : ''}</li>`).join('') : '<li class="empty">No songs yet.</li>';
+    $('songs').innerHTML = S.songs.length ? S.songs.map((s, i) => `<li data-i="${i}" class="${s === S.cur ? 'sel' : ''}"><span class="nm" title="${esc(s.name)}">${esc(s.name)}</span><span class="tags">${s.custom ? 'YOUR PROGRESSION' : s.gen ? 'LIBRARY · ' + esc(VP.LIB.cats.find(c => c.id === s.gen.cat).short.toUpperCase()) : [s.files.gp ? 'TAB' : '', s.files.mid ? 'MIDI' : '', s.files.audio ? 'AUDIO' : '', sheetFor(s) ? 'SHEET' : ''].filter(Boolean).join(' · ')}</span>${s.status ? `<span class="st">${esc(s.status)}</span>` : ''}</li>`).join('') : '<li class="empty">No songs yet.</li>';
     const any = S.songs.length > 0; $('btnExport').disabled = !any; $('btnExportAll').disabled = S.songs.length < 1;
   }
   $('songs').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if (li) selectSong(S.songs[+li.dataset.i]); });
@@ -115,10 +115,17 @@
   }
 
 
+  function retune(e, tonic) { if (e.custom) e.custom.tonic = tonic; else e.opts.tonic = tonic; e.song = null; e.mix = null; e.synth = null; }
+  $('fKey').addEventListener('change', () => { const e = S.cur; if (!e) return; stopPlay(); retune(e, +$('fKey').value); selectSong(e); });
   // ---------- built-in library ----------
   const LIBPAGE = 25; let libPage = 0;
   VP.LIB.cats.forEach(c => $('libCat').insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)} (${c.id === 'andalusian' || c.lesson || /blues|bluegrass|jazz/.test(c.id) ? 500 : 50})</option>`));
   $('libCat').value = store.get('libCat', 'andalusian');
+  VP.SHARP.forEach((n, i) => $('libKey').insertAdjacentHTML('beforeend', `<option value="${i}">${n}${VP.FLAT[i] !== n ? ' / ' + VP.FLAT[i] : ''}</option>`));
+  S.libKey = store.get('libKey', ''); $('libKey').value = S.libKey;
+  $('libKey').addEventListener('change', () => { S.libKey = $('libKey').value; store.set('libKey', S.libKey); stopPlay();
+    S.songs.forEach(e => { if (e.gen && VP.LIB.canTranspose(e.gen.cat)) retune(e, S.libKey === '' ? undefined : +S.libKey); });
+    if (S.cur && S.cur.gen) selectSong(S.cur); status(S.libKey === '' ? 'Library songs are back in their original keys.' : `Library songs now play in ${VP.SHARP[+S.libKey]} (chord lessons keep their shapes).`); });
   function libMatches() {
     const list = VP.LIB.list($('libCat').value), q = $('libSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean), lv = $('libLevel').value;
     return list.filter(m => (!lv || m.level === lv) && q.every(w => (m.name + ' ' + m.key + ' ' + m.style + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(w)));
@@ -133,7 +140,7 @@
   function libEntry(cat, n) {
     const m = VP.LIB.list(cat)[n], key = 'lib:' + cat + ':' + n;
     let e = S.songs.find(x => x.key === key);
-    if (!e) { e = { key, name: m.name, gen: { cat, n }, files: {}, opts: { offset: 0, cap: 0, melody: 'auto', polish: 'real', polishRec: false, human: 35 }, status: '' }; S.songs.push(e); }
+    if (!e) { e = { key, name: m.name, gen: { cat, n }, files: {}, opts: { offset: 0, cap: 0, melody: 'auto', polish: 'real', polishRec: false, human: 35, tonic: S.libKey !== '' && VP.LIB.canTranspose(cat) ? +S.libKey : undefined }, status: '' }; S.songs.push(e); }
     return e;
   }
   $('libCat').addEventListener('change', () => { store.set('libCat', $('libCat').value); libPage = 0; renderLib(); });
@@ -150,13 +157,81 @@
   $('libAddAll').addEventListener('click', () => { const all = libMatches(); all.forEach(m => libEntry($('libCat').value, m.n)); renderSongs(); status(`${all.length} added to Songs. Export all makes a video of each.`); });
   renderLib();
 
+
+  // ---------- progression builder ----------
+  const KINDS = [['intro', 'Intro (band only)'], ['melody', 'Melody'], ['you', 'Your solo'], ['backing', 'Backing only'], ['outro', 'Outro (ending)']];
+  S.b = store.get('builder', null) || VP.LIB.presetSpec(VP.LIB.presets[0], 9, 'rumba');
+  let bSel = { s: 1, b: 0 };
+  VP.SHARP.forEach((n, i) => $('bKey').insertAdjacentHTML('beforeend', `<option value="${i}">${n}${VP.FLAT[i] !== n ? ' / ' + VP.FLAT[i] : ''}</option>`));
+  Object.entries(VP.LIB.STYLES).forEach(([id, st]) => $('bStyle').insertAdjacentHTML('beforeend', `<option value="${id}">${esc(st.name)} (${st.meter.join('/')})</option>`));
+  VP.LIB.presets.forEach(p => $('bPreset').insertAdjacentHTML('beforeend', `<option>${esc(p)}</option>`));
+  const bStore = () => store.set('builder', S.b), mine = () => store.get('mine', {});
+  function chordOk(tok) { return !!VP.LIB.chordName(tok, S.b.tonic, VP.keyInfo(S.b.tonic, S.b.minor).flats); }
+  function renderMine() { const m = mine(); $('bMine').innerHTML = '<option value="">My progressions…</option>' + Object.keys(m).sort().map(k => `<option>${esc(k)}</option>`).join(''); }
+  function renderBuilder(focus) {
+    const b = S.b; $('bTitle').value = b.title; $('bKey').value = String(b.tonic); $('bMode').value = b.minor ? '1' : '0'; $('bStyle').value = b.style; $('bBpm').value = b.bpm || '';
+    $('bPalette').innerHTML = VP.LIB.diatonic(b.tonic, b.minor).map(c => `<span class="chip" draggable="true" data-ch="${esc(c.name)}" title="Click to put it in the selected bar, or drag it onto a bar">${esc(c.name)}<small>${esc(c.roman)}</small></span>`).join('');
+    $('bTimeline').innerHTML = b.sections.map((sec, si) => `<div class="sec k-${sec.kind}" data-s="${si}"><div class="sh"><input class="sname" data-s="${si}" value="${esc(sec.name)}" aria-label="Section name"><select class="skind" data-s="${si}" aria-label="Section type">${KINDS.map(([k, l]) => `<option value="${k}" ${k === sec.kind ? 'selected' : ''}>${l}</option>`).join('')}</select><button data-act="left" data-s="${si}" title="Move left">‹</button><button data-act="right" data-s="${si}" title="Move right">›</button><button data-act="dup" data-s="${si}" title="Duplicate">⧉</button><button data-act="del" data-s="${si}" title="Delete section">×</button></div>
+      <div class="bars">${sec.bars.map((c, bi) => `<div class="bc ${bSel.s === si && bSel.b === bi ? 'sel' : ''} ${String(c).trim() && String(c).trim().split(/\s+/).some(t => !chordOk(t)) ? 'bad' : ''}" data-s="${si}" data-b="${bi}"><span class="bn">${bi + 1}</span><input data-s="${si}" data-b="${bi}" value="${esc(c)}" spellcheck="false" aria-label="${esc(sec.name)} bar ${bi + 1}"></div>`).join('')}</div>
+      <div class="bbtns"><button data-act="addbar" data-s="${si}">+ bar</button><button data-act="rmbar" data-s="${si}">− bar</button><button data-act="add4" data-s="${si}">+4</button><span class="hint">${sec.bars.length} bars</span></div></div>`).join('');
+    if (focus) { const el = $('bTimeline').querySelector(`input[data-s="${bSel.s}"][data-b="${bSel.b}"]`); if (el) el.focus(); }
+  }
+  function setBar(si, bi, val, append) { const sec = S.b.sections[si]; if (!sec) return; sec.bars[bi] = append && String(sec.bars[bi]).trim() ? (String(sec.bars[bi]).trim() + ' ' + val).split(/\s+/).slice(-4).join(' ') : val; bStore(); }
+  function shiftTok(tok, d, flats) {
+    const m = /^([A-G][b#♭♯]?)([^/]*)(?:\/([A-G][b#♭♯]?))?$/.exec(tok); if (!m || !VP.parseChord(tok.split('/')[0])) return tok;
+    const pc = n => VP.parseChord(n).root, nm2 = p => (flats ? VP.FLAT : VP.SHARP)[((p % 12) + 12) % 12];
+    return nm2(pc(m[1]) + d) + m[2] + (m[3] ? '/' + nm2(pc(m[3]) + d) : '');
+  }
+  ['bTitle', 'bKey', 'bMode', 'bStyle', 'bBpm'].forEach(id => $(id).addEventListener('change', () => { const b = S.b; b.title = $('bTitle').value || 'My progression';
+    const nk = +$('bKey').value, d = nk - b.tonic, mi = $('bMode').value === '1';
+    if (id === 'bKey' && d) { const flats = VP.keyInfo(nk, mi).flats; b.sections.forEach(sec => { sec.bars = sec.bars.map(c => String(c).split(/\s+/).map(t => shiftTok(t, d, flats)).join(' ')); }); }
+    b.tonic = nk; b.minor = $('bMode').value === '1'; b.style = $('bStyle').value; b.bpm = +$('bBpm').value || 0; bStore(); renderBuilder(); }));
+  $('bPreset').addEventListener('change', () => { if (!$('bPreset').value) return; S.b = VP.LIB.presetSpec($('bPreset').value, S.b.tonic, null); $('bPreset').value = ''; bSel = { s: 1, b: 0 }; bStore(); renderBuilder(); });
+  $('bTimeline').addEventListener('focusin', ev => { const t = ev.target; if (t.dataset.b != null) { bSel = { s: +t.dataset.s, b: +t.dataset.b }; $('bTimeline').querySelectorAll('.bc').forEach(x => x.classList.toggle('sel', x.dataset.s === t.dataset.s && x.dataset.b === t.dataset.b)); } });
+  $('bTimeline').addEventListener('input', ev => { const t = ev.target; if (t.dataset.b != null) { setBar(+t.dataset.s, +t.dataset.b, t.value); const cell = t.parentElement; cell.classList.toggle('bad', !!t.value.trim() && t.value.trim().split(/\s+/).some(x => !chordOk(x))); } else if (t.classList.contains('sname')) { S.b.sections[+t.dataset.s].name = t.value; bStore(); } });
+  $('bTimeline').addEventListener('change', ev => { const t = ev.target; if (t.classList.contains('skind')) { S.b.sections[+t.dataset.s].kind = t.value; bStore(); renderBuilder(); } });
+  $('bTimeline').addEventListener('keydown', ev => { const t = ev.target; if (t.dataset.b == null || !['Enter', 'Tab'].includes(ev.key) || ev.shiftKey) return; if (ev.key === 'Enter') { ev.preventDefault(); const sec = S.b.sections[+t.dataset.s]; bSel = +t.dataset.b + 1 < sec.bars.length ? { s: +t.dataset.s, b: +t.dataset.b + 1 } : { s: Math.min(S.b.sections.length - 1, +t.dataset.s + 1), b: 0 }; renderBuilder(true); } });
+  $('bTimeline').addEventListener('click', ev => {
+    const t = ev.target.closest('button[data-act]'); if (!t) return; const si = +t.dataset.s, secs = S.b.sections, sec = secs[si];
+    const act = t.dataset.act;
+    if (act === 'addbar') sec.bars.push(sec.bars[sec.bars.length - 1] || ''); else if (act === 'add4') sec.bars.push(...sec.bars.slice(-4).concat(['', '', '', '']).slice(0, 4));
+    else if (act === 'rmbar' && sec.bars.length > 1) sec.bars.pop(); else if (act === 'del' && secs.length > 1) secs.splice(si, 1);
+    else if (act === 'dup') secs.splice(si + 1, 0, JSON.parse(JSON.stringify(sec))); else if (act === 'left' && si > 0) secs.splice(si - 1, 0, secs.splice(si, 1)[0]); else if (act === 'right' && si < secs.length - 1) secs.splice(si + 1, 0, secs.splice(si, 1)[0]);
+    bStore(); renderBuilder();
+  });
+  $('bPalette').addEventListener('click', ev => { const c = ev.target.closest('.chip'); if (!c) return; const sec = S.b.sections[bSel.s]; if (!sec) return; setBar(bSel.s, bSel.b, c.dataset.ch, ev.shiftKey);
+    if (!ev.shiftKey) bSel = bSel.b + 1 < sec.bars.length ? { s: bSel.s, b: bSel.b + 1 } : { s: Math.min(S.b.sections.length - 1, bSel.s + 1), b: bSel.s + 1 < S.b.sections.length ? 0 : bSel.b }; renderBuilder(); });
+  $('bPalette').addEventListener('dragstart', ev => { const c = ev.target.closest('.chip'); if (c) { ev.dataTransfer.setData('text/plain', c.dataset.ch); ev.dataTransfer.effectAllowed = 'copy'; } });
+  $('bTimeline').addEventListener('dragover', ev => { const c = ev.target.closest('.bc'); if (c && ![...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); c.classList.add('over'); } });
+  $('bTimeline').addEventListener('dragleave', ev => { const c = ev.target.closest('.bc'); if (c) c.classList.remove('over'); });
+  $('bTimeline').addEventListener('drop', ev => { const c = ev.target.closest('.bc'); if (!c || [...ev.dataTransfer.types].includes('Files')) return; ev.preventDefault(); ev.stopPropagation(); const v = ev.dataTransfer.getData('text/plain'); if (v) { bSel = { s: +c.dataset.s, b: +c.dataset.b }; setBar(bSel.s, bSel.b, v, ev.shiftKey); renderBuilder(); } });
+  $('bAddSec').addEventListener('click', () => { S.b.sections.push({ name: 'Section ' + (S.b.sections.length + 1), kind: 'melody', bars: ['', '', '', ''] }); bSel = { s: S.b.sections.length - 1, b: 0 }; bStore(); renderBuilder(true); });
+  $('bCreate').addEventListener('click', () => {
+    try { const spec = JSON.parse(JSON.stringify(S.b)); VP.LIB.customData(spec);
+      const e = { key: 'custom:' + Date.now(), name: spec.title, custom: spec, files: {}, opts: { offset: 0, cap: 0, melody: 'auto', polish: 'real', polishRec: false, human: 35 }, status: '' };
+      S.songs.push(e); renderSongs(); selectSong(e); $('bMsg').textContent = `"${spec.title}" added to Songs. Press play, or Export MP4.`; window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) { $('bMsg').textContent = 'Could not build it: ' + err.message; }
+  });
+  $('bSaveMine').addEventListener('click', () => { const m = mine(); m[S.b.title] = JSON.parse(JSON.stringify(S.b)); store.set('mine', m); renderMine(); $('bMine').value = S.b.title; $('bMsg').textContent = `Saved "${S.b.title}" in this browser.`; });
+  $('bMine').addEventListener('change', () => { const m = mine()[$('bMine').value]; if (m) { S.b = JSON.parse(JSON.stringify(m)); bSel = { s: 0, b: 0 }; bStore(); renderBuilder(); } });
+  $('bDelMine').addEventListener('click', () => { const k = $('bMine').value; if (!k) return; const m = mine(); delete m[k]; store.set('mine', m); renderMine(); });
+  $('bExport').addEventListener('click', () => download(new Blob([JSON.stringify(S.b, null, 1)], { type: 'application/json' }), safe(S.b.title) + '.progression.json'));
+  $('bImport').addEventListener('change', async ev => { try { const j = JSON.parse(await ev.target.files[0].text()); if (!Array.isArray(j.sections)) throw 0; S.b = j; bStore(); renderBuilder(); $('bMsg').textContent = 'Progression loaded.'; } catch (e) { $('bMsg').textContent = 'That file is not a progression.'; } ev.target.value = ''; });
+  renderBuilder(); renderMine();
+
   // ---------- loading a song ----------
   async function ensureSong(entry) {
     if (entry.song) return entry.song;
     entry.status = 'loading…'; renderSongs();
     let song;
+    if (entry.custom) {
+      song = VP.LIB.customSong(entry.custom); song.title = entry.opts.title || entry.custom.title;
+      entry.credits = entry.opts.credits || [`Your progression · ${song.libMeta.style} · key of ${song.libMeta.key}`];
+      if (song.warnings && song.warnings.length) status('Skipped chords it could not read: ' + song.warnings.slice(0, 4).join(', '), true);
+      entry.song = song; entry.status = ''; renderSongs(); return song;
+    }
     if (entry.gen) {
-      song = VP.LIB.song(entry.gen.cat, entry.gen.n); const m = song.libMeta;
+      song = VP.LIB.song(entry.gen.cat, entry.gen.n, { tonic: entry.opts.tonic }); const m = song.libMeta;
       song.title = entry.opts.title || m.title; entry.credits = entry.opts.credits || [`${m.code} · ${m.style} · key of ${m.key}`, 'Play-Along Studio built-in library'];
       entry.song = song; entry.status = ''; renderSongs(); return song;
     }
@@ -193,7 +268,9 @@
   function fillSongForm() {
     const e = S.cur, s = e.song; $('songCard').hidden = false;
     $('fTitle').value = s.title; $('fCredits').value = (e.credits || []).join('\n');
-    $('fChart').value = VP.chartText(s); $('chordSrc').textContent = e.gen ? '(from the library; edit and Apply to change)' : e.sheet ? '(from the song sheet)' : s.bars.some(b => b.chordSource === 'tab') ? '(from the tab)' : '(detected; edit and Apply to correct)';
+    const canKey = e.custom || (e.gen && VP.LIB.canTranspose(e.gen.cat)); $('keyRow').hidden = !canKey;
+    if (canKey) { const flats = s.key.flats; $('fKey').innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${i}">${(flats ? VP.FLAT : VP.SHARP)[i]} ${s.key.minor ? 'minor' : 'major'}</option>`).join(''); $('fKey').value = String(s.key.tonic); }
+    $('fChart').value = VP.chartText(s); $('chordSrc').textContent = e.custom ? '(from the builder; edit and Apply to change)' : e.gen ? '(from the library; edit and Apply to change)' : e.sheet ? '(from the song sheet)' : s.bars.some(b => b.chordSource === 'tab') ? '(from the tab)' : '(detected; edit and Apply to correct)';
     $('fScale').value = e.opts.scaleText || s.scale;
     $('fMelody').innerHTML = `<option value="auto">Auto (soloist by section, else lead)</option>` + s.tracks.filter(t => !t.isPerc && t.notes.length).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     $('fMelody').value = String(e.opts.melody);

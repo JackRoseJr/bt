@@ -22,6 +22,10 @@ Everything is generated in the browser from its number, so the site stays small.
 
 Lessons alternate WATCH & LISTEN and YOUR TURN sections, show the shape to play on the fretboard with root and degree labels, list their steps and tips under "This song", and show every other instrument along the bottom. Songs show the chord shape being played on the main fretboard and the scale shape during the solo sections.
 
+**Transpose:** pick a key for any library song in "This song", or set "Key for library songs" to move every library song you open into one key (chord lessons keep their shapes).
+
+**Progression builder** (under the preview): lay out sections (intro, melody, your solo, backing, outro) and bars like a DAW timeline, then click or drag chords from the key's palette onto bars, or type chord names or Roman numerals (i, bVII, V7, ii7). Choose key, mode, band style and tempo, start from a preset (Andalusian, I–V–vi–IV, 12-bar blues, ii–V–I, Pachelbel…), and press **Create song** to get a full band arrangement with melody, solo section, video and MIDI. Progressions can be saved in the browser or as files.
+
 ## What it does
 
 - **Import** Guitar Pro `.gp3 .gp4 .gp5 .gpx .gp` and MIDI `.mid`, one file, many files, or a whole folder (button or drag and drop). Long tabs (over 1,000 bars) work.

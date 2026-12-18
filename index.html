@@ -37,6 +37,7 @@
       <h2>Library <span id="libCount" class="count"></span></h2>
       <p class="hint">Built-in songs and lessons with a full band, made in your browser. Click a title to open it; <b>+</b> adds it to your Songs list for batch export.</p>
       <label>Category<select id="libCat"></select></label>
+      <label>Key for library songs<select id="libKey"><option value="">Original keys</option></select></label>
       <div class="row"><input id="libSearch" type="search" placeholder="Search title, key, style, scale…" aria-label="Search the library"><select id="libLevel" aria-label="Level"><option value="">All levels</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></div>
       <ul id="libList" class="songs lib"></ul>
       <div class="row pager"><button id="libPrev" aria-label="Previous page">‹</button><span id="libPage" class="hint"></span><button id="libNext" aria-label="Next page">›</button><button id="libAddAll">Add all matches</button></div>
@@ -51,6 +52,7 @@
       <h2>3 · This song</h2>
       <div id="lessonInfo" class="lessoninfo" hidden></div>
       <label>Title<input id="fTitle" type="text"></label>
+      <label id="keyRow" hidden>Key (transpose)<select id="fKey"></select></label>
       <label>Credits on the end card (one line each)<textarea id="fCredits" rows="2"></textarea></label>
       <label>Chord chart <span class="hint" id="chordSrc"></span>
         <textarea id="fChart" rows="6" spellcheck="false"></textarea></label>
@@ -114,6 +116,22 @@
       <span id="time">0:00 / 0:00</span>
     </div>
     <p id="status" class="status" role="status"></p>
+
+    <section class="card builder" id="builder">
+      <div class="bhead"><h2>Progression builder</h2><span class="hint">Lay out sections and bars, then click a chord in the palette (or drag it) onto a bar. You can also type chord names (Am7, F#m7b5) or Roman numerals (i, bVII, V7); two chords in a bar split it.</span></div>
+      <div class="bctl">
+        <label>Title<input id="bTitle" type="text"></label>
+        <label>Key<select id="bKey"></select></label>
+        <label>Mode<select id="bMode"><option value="0">Major</option><option value="1">Minor</option></select></label>
+        <label>Style<select id="bStyle"></select></label>
+        <label>Tempo<input id="bBpm" type="number" min="0" max="260" placeholder="auto"></label>
+        <label>Start from<select id="bPreset"><option value="">Choose a progression…</option></select></label>
+      </div>
+      <div class="palette" id="bPalette"></div>
+      <div class="timeline" id="bTimeline"></div>
+      <div class="row"><button id="bAddSec">+ Section</button><button id="bCreate" class="primary">Create song &amp; open it</button><button id="bSaveMine">Save to My progressions</button><select id="bMine" aria-label="My progressions"><option value="">My progressions…</option></select><button id="bDelMine">Delete</button><button id="bExport">Save file</button><label class="btn">Open file<input id="bImport" type="file" accept=".json" hidden></label></div>
+      <p class="hint" id="bMsg"></p>
+    </section>
   </section>
 </main>
 

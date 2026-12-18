@@ -68,3 +68,18 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:6px 12px 10px;m
 .ellist .opts{display:flex;flex-wrap:wrap;gap:6px;padding:2px 6px 6px 26px;font-size:12px;background:#141820;border-radius:0 0 6px 6px;margin-top:-2px}
 .ellist .opts label{display:flex;gap:4px;align-items:center;margin:0;color:var(--dim)}.ellist .opts select{padding:2px 4px;font-size:12px;width:auto}
 input[type=search]{background:#0f1218;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+
+.builder{margin-top:14px}.bhead{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}.bhead h2{margin:0}
+.bctl{display:grid;grid-template-columns:2fr 1fr 1fr 1.6fr 1fr 2fr;gap:0 10px}
+.palette{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{padding:6px 10px;border-radius:999px;background:#22324d;border:1px solid #3a5480;cursor:grab;font-weight:700;user-select:none}.chip small{color:var(--dim);font-weight:600;margin-left:5px}
+.timeline{display:flex;gap:10px;overflow-x:auto;padding:6px 2px 10px;align-items:flex-start}
+.sec{flex:0 0 auto;border-radius:10px;padding:8px;background:#141a26;border:1px solid var(--line);border-top:5px solid #6b7a99}
+.sec.k-melody{border-top-color:#2f7df6}.sec.k-you{border-top-color:#e0533d}.sec.k-backing{border-top-color:#8a6df0}.sec.k-outro{border-top-color:#3fb27f}
+.sec .sh{display:flex;gap:6px;align-items:center;margin-bottom:6px}.sec .sh input{width:110px;padding:4px 6px}.sec .sh select{width:auto;padding:4px}.sec .sh button{padding:3px 8px}
+.sec .bars{display:grid;grid-template-columns:repeat(4,88px);gap:6px}
+.bc{position:relative}.bc input{width:88px;padding:16px 6px 6px;text-align:center;font-weight:700;background:#0f1218;border:1px solid var(--line);border-radius:7px}
+.bc .bn{position:absolute;left:6px;top:2px;font-size:10px;color:var(--dim)}.bc.sel input{border-color:var(--acc2);box-shadow:0 0 0 2px rgba(242,179,74,.35)}.bc.bad input{border-color:#ff6b5b;color:#ff9b8f}.bc.over input{background:#22324d}
+.sec .bbtns{display:flex;gap:6px;margin-top:6px}.sec .bbtns button{padding:3px 10px}
+@media (max-width:1100px){.bctl{grid-template-columns:1fr 1fr 1fr}}
+.sec .sh input,.bc input{background:#0f1218;color:var(--ink);border:1px solid var(--line);border-radius:7px}
+.builder .row select{width:auto;min-width:180px}.sec .sh select{max-width:150px}

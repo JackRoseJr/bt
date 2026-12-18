@@ -959,6 +959,64 @@
     };
   }
 
+
+  // =====================================================================================
+  // user progressions: chord names or Roman numerals per bar -> full song
+  // =====================================================================================
+  const ROMAN = { I: 0, II: 2, III: 4, IV: 5, V: 7, VI: 9, VII: 11 };
+  function chordName(tok, tonic, flats) {
+    tok = String(tok).trim(); if (!tok) return null;
+    if (VP.parseChord(tok.split('/')[0])) return tok;
+    const m = /^([b#♭♯]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(.*)$/.exec(tok); if (!m) return null;
+    const lower = m[2] === m[2].toLowerCase(); let q = m[3].replace('ø', 'm7b5').replace('°7', 'dim7').replace('°', 'dim').replace('+', 'aug');
+    const deg = ROMAN[m[2].toUpperCase()] + (/[b♭]/.test(m[1]) ? -1 : /[#♯]/.test(m[1]) ? 1 : 0);
+    if (lower && !/^(m7b5|dim|dim7)/.test(q)) q = 'm' + q.replace(/^m/, '');
+    const name = nm(tonic + deg, flats) + q; return VP.parseChord(name) ? name : null;
+  }
+  function diatonic(tonic, minor) {
+    const flats = flatsFor(tonic, minor), deg = minor ? [[0, 'm'], [2, 'dim'], [3, ''], [5, 'm'], [7, 'm'], [8, ''], [10, ''], [7, '7']] : [[0, ''], [2, 'm'], [4, 'm'], [5, ''], [7, ''], [9, 'm'], [11, 'dim'], [7, '7']];
+    const rn = minor ? ['i', 'ii°', 'III', 'iv', 'v', 'VI', 'VII', 'V7'] : ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°', 'V7'];
+    return deg.map(([d, q], i) => ({ name: nm(tonic + d, flats) + q, roman: rn[i] }));
+  }
+  const PRESETS = {
+    'Andalusian (i–♭VII–♭VI–V)': { minor: true, verse: 'i|bVII|bVI|V', chorus: 'bVI|bVII|i|i' },
+    'Pop (I–V–vi–IV)': { minor: false, verse: 'I|V|vi|IV', chorus: 'IV|I|V|vi' },
+    'Doo-wop (I–vi–IV–V)': { minor: false, verse: 'I|vi|IV|V', chorus: 'IV|V|I|I' },
+    '12-bar blues': { minor: false, verse: 'I7|I7|I7|I7|IV7|IV7|I7|I7|V7|IV7|I7|V7', chorus: null },
+    'Jazz ii–V–I': { minor: false, verse: 'ii7|V7|Imaj7|Imaj7', chorus: 'iii7 VI7|ii7 V7|Imaj7|Imaj7' },
+    'Pachelbel (I–V–vi–iii–IV–I–IV–V)': { minor: false, verse: 'I|V|vi|iii|IV|I|IV|V', chorus: null },
+    'Minor (i–iv–v)': { minor: true, verse: 'i|iv|v|i', chorus: 'bVI|bVII|i|i' },
+    'Rock (I–♭VII–IV–I)': { minor: false, verse: 'I|bVII|IV|I', chorus: 'IV|V|I|I' }
+  };
+  function presetSpec(name, tonic, style) {
+    const P = PRESETS[name], minor = P.minor, v = P.verse.split('|'), c = (P.chorus || P.verse).split('|');
+    const rep = (a, n) => Array.from({ length: n }, (_, i) => a[i % a.length]);
+    const L = Math.max(8, v.length);
+    return { title: name.replace(/ \(.*\)/, '') + ' jam', tonic, minor, style: style || (minor ? 'rumba' : 'pop'), bpm: 0, sections: [
+      { name: 'Intro', kind: 'intro', bars: v.slice(-4) }, { name: 'Verse', kind: 'melody', bars: rep(v, L) }, { name: 'Chorus', kind: 'melody', bars: rep(c, L) },
+      { name: 'Solo', kind: 'you', bars: rep(v, L) }, { name: 'Chorus 2', kind: 'melody', bars: rep(c, L) }, { name: 'Outro', kind: 'outro', bars: rep(v, 4) }] };
+  }
+  function customData(spec) {
+    const tonic = mod(spec.tonic, 12), minor = !!spec.minor, flats = flatsFor(tonic, minor), st = STYLES[spec.style] || STYLES.pop;
+    const keyPcs = (minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map(i => mod(tonic + i, 12)), shape = scaleShape(tonic, minor ? 'minPent' : 'majPent', 0);
+    const bad = [];
+    const sections = spec.sections.filter(sec => sec.bars.length).map((sec, si) => {
+      let bars = sec.bars.map((b, bi) => { const toks = String(b || '').split(/\s+/).filter(Boolean).slice(0, 4); const ch = toks.map(t => { const c = chordName(t, tonic, flats); if (!c) bad.push(`${sec.name} bar ${bi + 1}: "${t}"`); return c; }).filter(Boolean); return ch; });
+      bars = bars.map((b, i) => b.length ? b : (i ? null : [nm(tonic, flats) + (minor ? 'm' : '')]));
+      for (let i = 0; i < bars.length; i++) if (!bars[i]) bars[i] = [bars[i - 1][bars[i - 1].length - 1]];
+      const out = { name: sec.name || `Section ${si + 1}`, bars, light: sec.kind === 'intro', end: sec.kind === 'outro' };
+      if (sec.kind === 'you') { out.you = true; out.youNote = `Your solo: ${nm(tonic, flats)} ${minor ? 'minor' : 'major'} pentatonic around fret ${shape.lo}`; out.shape = shapeOf(shape.notes); }
+      else if (sec.kind === 'melody' || sec.kind === 'outro') out.plan = pentPlan(0, bars.length, 's' + si % 3, si % 2 ? 'ABAC' : 'AABA', true);
+      return out;
+    });
+    if (!sections.length) throw new Error('Add at least one bar with a chord.');
+    const r = rng(spec.title.length * 31 + tonic);
+    const d = buildSong({ title: spec.title || 'My progression', tonic, minor, style: spec.style in STYLES ? spec.style : 'pop', bpm: spec.bpm > 30 ? +spec.bpm : tempoFor(st, r), seed: (spec.seed || 7) + tonic, sections, range: [55, 74], density: .55,
+      harm: ch => { const h = chordScalePcs(ch, keyPcs); const cc = chordOf(ch); if (cc && /^m?$/.test(cc.q)) h.scale = keyPcs; return h; },
+      scaleText: `${keyLabel(tonic, minor).toUpperCase()}  ·  ${nm(tonic, flats)} ${minor ? 'MINOR' : 'MAJOR'} PENTATONIC  ·  ${(STYLES[spec.style] || st).name.toUpperCase()}`, meta: { title: spec.title, code: 'MY', name: spec.title, style: st.name, key: keyLabel(tonic, minor) } });
+    d.warnings = bad; return d;
+  }
+
   // =====================================================================================
   // registry
   // =====================================================================================
@@ -970,8 +1028,15 @@
       if (!listCache[id]) { const c = CATS.find(x => x.id === id), seen = new Map(); listCache[id] = c.items().map(m => { let t = m.title; if (seen.has(t)) { const alt = `${t} · ${m.style}${m.level ? ', ' + m.level.toLowerCase() : ''}`; t = seen.has(alt) ? `${alt} · ${m.key}` : alt; } seen.set(t, 1); m.title = t; return m; }).map(m => Object.assign(m, { cat: id, code: c.prefix + '-' + String(m.n + 1).padStart(3, '0'), name: c.prefix + '-' + String(m.n + 1).padStart(3, '0') + ' ' + m.title })); }
       return listCache[id];
     },
-    data(id, n) { const c = CATS.find(x => x.id === id), m = this.list(id)[n]; return c.build(m); },
-    song(id, n) { return VP.fromData(this.data(id, n)); },
+    canTranspose(id) { return id !== 'chords'; },
+    data(id, n, opt) {
+      const c = CATS.find(x => x.id === id); let m = this.list(id)[n];
+      if (opt && opt.tonic != null && opt.tonic !== '' && m.p && m.p.tonic != null && id !== 'chords') { const minor = /minor/.test(m.key); m = Object.assign({}, m, { p: Object.assign({}, m.p, { tonic: +opt.tonic }), key: keyLabel(+opt.tonic, minor) }); }
+      return c.build(m);
+    },
+    song(id, n, opt) { return VP.fromData(this.data(id, n, opt)); },
+    customData, customSong(spec) { const d = customData(spec), s = VP.fromData(d); s.warnings = d.warnings; return s; },
+    chordName, diatonic, presets: Object.keys(PRESETS), presetSpec,
     voicings, bestVoicing, scaleShape, triadShape, STYLES, SCALES
   };
 })(typeof window !== 'undefined' ? window : globalThis);
