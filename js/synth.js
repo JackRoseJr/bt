@@ -96,10 +96,11 @@
       const pre = ctx.createGain(); pre.gain.value = 1.6; pre.connect(dist); dist.connect(tone); tone.connect(master);
       while (ni < notes.length && notes[ni].s0 < ws + WIN) {
         const n = notes[ni++]; const t0 = n.s0 - ws; if (t0 < -0.01) continue;
-        const dur = Math.min(n.s1 - n.s0, 12);
+        const dur = Math.max(.03, Math.min(isFinite(n.s1 - n.s0) ? n.s1 - n.s0 : .3, 12));
         const g = ctx.createGain(); const pan = ctx.createStereoPanner(); pan.pan.value = n.pan;
         g.connect(pan); pan.connect(n.kind === 'dist' ? pre : master);
-        const v = (.25 + .75 * n.vel) * n.vol;
+        let v = (.25 + .75 * n.vel) * n.vol; if (!isFinite(v)) v = .6;
+        n.bend = n.bend.filter(([bt, semi]) => isFinite(bt) && isFinite(semi) && Math.abs(semi) <= 24);
         if (n.kind === 'drum') {
           const s = ctx.createBufferSource(); const d = drum(n.key); const b = ctx.createBuffer(1, d.length, SR); b.copyToChannel(d, 0); s.buffer = b;
           g.gain.value = v * .9; s.connect(g); s.start(t0); continue;
@@ -115,7 +116,7 @@
         o.type = n.kind === 'keys' ? 'triangle' : n.kind === 'organ' ? 'square' : 'sawtooth';
         const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = n.kind === 'keys' ? 2600 : n.kind === 'organ' ? 1800 : 1500;
         o.connect(f); f.connect(g);
-        const peak = v * (n.kind === 'keys' ? .5 : .22), att = n.kind === 'pad' ? .06 : .005 + .01 * h;
+        const peak = v * (n.kind === 'keys' ? .5 : .22), att = n.kind === 'pad' ? .06 : .005 + .01 * Math.max(0, Math.min(1, song.humanize ?? .35));
         g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(peak, t0 + att);
         if (n.kind === 'keys') g.gain.setTargetAtTime(peak * .25, t0 + att, .6);
         g.gain.setValueAtTime(n.kind === 'keys' ? peak * .25 : peak, t0 + dur); g.gain.linearRampToValueAtTime(0, t0 + dur + .12);

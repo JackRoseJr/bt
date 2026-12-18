@@ -16,7 +16,7 @@
       { id: 'chart', x: 720, y: 200, w: 1110, h: 360, on: true },
       { id: 'nextSection', x: 720, y: 576, w: 1110, h: 40, on: true },
       { id: 'melodyLabel', x: 130, y: 604, w: 700, h: 40, on: true },
-      { id: 'scale', x: 860, y: 608, w: 990, h: 34, on: true },
+      { id: 'scale', x: 840, y: 604, w: 1010, h: 40, on: true },
       { id: 'panel:melody', x: 120, y: 646, w: 1740, h: 384, on: true, track: 'melody', view: 'fret', tones: true }
     ];
   };
@@ -32,11 +32,29 @@
       { id: 'melodyLabel', x: 130, y: 360, w: 700, h: 30, on: false },
       { id: 'scale', x: 860, y: 340, w: 990, h: 26, on: false }
     ];
-    const tr = song.tracks.filter(t => t.notes.length);
+    const tr = song.tracks.filter(t => t.notes.length && !t.hidden);
     const cols = tr.length > 4 ? 2 : 1, rows = Math.ceil(tr.length / cols);
     const top = 376, bottom = 1066, gap = 10, W0 = 60, W1 = 1860;
     const ph = (bottom - top - gap * (rows - 1)) / rows, pw = (W1 - W0 - gap * (cols - 1)) / cols;
     tr.forEach((t, i) => { const c = i % cols, r = Math.floor(i / cols); L.push({ id: 'panel:' + t.id, x: W0 + c * (pw + gap), y: top + r * (ph + gap), w: pw, h: ph, on: true, track: t.id, view: t.view, tones: false, title: true }); });
+    return L;
+  };
+
+  // lessons: banner, compact chart, the big lesson fretboard, and every other instrument along the bottom
+  VP.lessonLayout = function (song) {
+    const L = [
+      { id: 'header', x: 60, y: 26, w: 1800, h: 120, on: true },
+      { id: 'chord', x: 60, y: 146, w: 430, h: 196, on: true },
+      { id: 'beats', x: 150, y: 342, w: 250, h: 36, on: true },
+      { id: 'tones', x: 40, y: 384, w: 470, h: 34, on: false },
+      { id: 'lesson', x: 520, y: 146, w: 1340, h: 104, on: true },
+      { id: 'chart', x: 520, y: 254, w: 1340, h: 146, on: true },
+      { id: 'scale', x: 520, y: 404, w: 1340, h: 28, on: true },
+      { id: 'panel:melody', x: 60, y: 436, w: 1800, h: 404, on: true, track: 'melody', view: 'fret', tones: false }
+    ];
+    const tr = song.tracks.filter(t => t.notes.length && !t.isLead && !t.hidden).slice(0, 4);
+    const top = 852, bottom = 1066, gap = 12, W0 = 60, W1 = 1860, n = tr.length, pw = n ? (W1 - W0 - gap * (n - 1)) / n : 0;
+    tr.forEach((t, i) => L.push({ id: 'panel:' + t.id, x: W0 + i * (pw + gap), y: top, w: pw, h: bottom - top, on: true, track: t.id, view: t.view, tones: false, title: true }));
     return L;
   };
 
@@ -73,6 +91,7 @@
     canvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
     bg() { if (!this.bgCanvas) { this.bgCanvas = this.canvas(this.W, this.H); this.theme.bg(this.bgCanvas.getContext('2d'), this.W, this.H, VP.rng(7)); } return this.bgCanvas; }
     text(ctx, s, x, y, font, color, o = {}) {
+      const ts = this.o.textScale || 1; if (ts !== 1 && !o.fixed) font = font.replace(/(\d+(?:\.\d+)?)px/, (_, n) => Math.round(n * ts) + 'px');
       ctx.font = font; ctx.textAlign = o.align || 'left'; ctx.textBaseline = 'alphabetic';
       if ('letterSpacing' in ctx) ctx.letterSpacing = (o.ls || 0) + 'px';
       if (o.maxw) { const w = ctx.measureText(s).width; if (w > o.maxw) { const k = o.maxw / w; ctx.font = font.replace(/(\d+)px/, (_, n) => Math.floor(n * k) + 'px'); } }
@@ -90,28 +109,37 @@
     // ---------- static layer per bar ----------
     barLayer(bi, half) {
       const key = 'b:' + bi + ':' + half; if (this.cache.has(key)) return this.cache.get(key);
-      for (const k of this.cache.keys()) if (k.startsWith('b:')) this.cache.delete(k);
+      for (const k of [...this.cache.keys()]) if (k.startsWith('b:')) this.cache.delete(k);
       const c = this.canvas(this.W, this.H), ctx = c.getContext('2d'), t = this.theme, s = this.song, b = s.bars[bi];
       let e;
       if ((e = this.el('header'))) {
         this.text(ctx, s.title, e.x + 40, e.y + e.h * .51, t.f.title(e.h * .357), t.c.fg, { maxw: e.w * .48 });
         const secn = b.sec ? b.sec.toUpperCase() : 'BARS ' + (b.secFirst + 1) + '–' + (b.secFirst + b.secLen);
-        this.text(ctx, `${secn}   ·   BAR ${b.secIdx + 1} OF ${b.secLen}`, e.x + 40, e.y + e.h * .86, t.f.label(e.h * .17), t.c.fg2, { ls: 4, maxw: e.w * .55 });
-        this.text(ctx, this.o.info || '', e.x + e.w - 40, e.y + e.h * .51, t.f.label(e.h * .17), t.c.fg2, { ls: 4, align: 'right', maxw: e.w * .45 });
+        this.text(ctx, `${secn}   ·   BAR ${b.secIdx + 1} OF ${b.secLen}`, e.x + 40, e.y + e.h * .9, t.f.labelB(e.h * .22), t.c.fg2, { ls: 3, maxw: e.w * .55 });
+        this.text(ctx, this.o.info || '', e.x + e.w - 40, e.y + e.h * .51, t.f.labelB(e.h * .22), t.c.fg2, { ls: 3, align: 'right', maxw: e.w * .45 });
       }
       const cur = b.chords[Math.min(half, b.chords.length - 1)] || '';
-      if ((e = this.el('tones'))) this.text(ctx, 'CHORD TONES   ' + VP.chordTones(cur, s.key).join('  '), e.x + e.w / 2, e.y + e.h * .72, t.f.labelB(e.h * .54), t.c.fg2, { ls: 4, align: 'center', maxw: e.w });
+      if ((e = this.el('tones'))) this.text(ctx, 'CHORD TONES   ' + VP.chordTones(cur, s.key).join('  '), e.x + e.w / 2, e.y + e.h * .74, t.f.labelB(e.h * .62), t.c.fg, { ls: 3, align: 'center', maxw: e.w });
       if ((e = this.el('chart'))) this.drawChart(ctx, e, bi, half);
       const nx = s.bars[bi + 1];
       if ((e = this.el('nextSection')) && nx && nx.secStart && nx.sec) this.text(ctx, 'NEXT SECTION:  ' + nx.sec.toUpperCase(), e.x + e.w / 2, e.y + e.h * .7, t.f.labelB(e.h * .6), t.c.acc, { ls: 4, align: 'center', maxw: e.w });
-      if ((e = this.el('scale'))) this.text(ctx, this.o.scaleText || s.scale, e.x + e.w, e.y + e.h * .7, t.f.label(e.h * .56), t.c.fg2, { ls: 3, align: 'right', maxw: e.w });
+      if ((e = this.el('scale'))) this.text(ctx, this.o.scaleText || s.scale, e.x + e.w, e.y + e.h * .76, t.f.labelB(e.h * .7), t.c.fg2, { ls: 2, align: 'right', maxw: e.w });
+      if ((e = this.el('lesson')) && (b.cue || s.lesson)) {
+        const cue = b.cue || 'PLAY ALONG', you = /YOUR/.test(cue), ph = e.h * .5, fs = ph * .5;
+        ctx.font = t.f.labelB(fs); if ('letterSpacing' in ctx) ctx.letterSpacing = '3px'; const pw = ctx.measureText(cue).width + fs * 2.4; if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+        VP.rr(ctx, e.x, e.y, pw, ph, ph / 2); ctx.fillStyle = you ? t.c.cur : t.c.box; ctx.fill(); ctx.strokeStyle = you ? t.c.curtext : t.c.acc; ctx.lineWidth = 3; ctx.stroke();
+        this.text(ctx, cue, e.x + pw / 2, e.y + ph * .66, t.f.labelB(fs), you ? t.c.curtext : t.c.acc, { ls: 3, align: 'center', noStroke: true });
+        if (b.note) this.text(ctx, b.note, e.x + pw + 24, e.y + ph * .68, t.f.labelB(ph * .46), t.c.fg, { maxw: e.w - pw - 30 });
+        const lm = s.libMeta, sub = [s.lesson ? s.lesson.kind : '', lm && lm.level, lm && lm.style, lm && lm.code].filter(Boolean).join('   ·   ').toUpperCase();
+        if (sub) this.text(ctx, sub, e.x + 4, e.y + e.h * .9, t.f.label(e.h * .17), t.c.fg2, { ls: 3, maxw: e.w });
+      }
       this.cache.set(key, c); return c;
     }
     drawChart(ctx, e, bi, half) {
       const s = this.song, b = s.bars[bi], t = this.theme;
       const page = Math.floor(b.secIdx / 16), lo = b.secFirst + page * 16, hi = Math.min(b.secFirst + b.secLen, lo + 16);
       const n = hi - lo, rows = Math.ceil(n / 4), gap = 10 * e.h / 360;
-      const ch = Math.min(110 * e.h / 360, (e.h - gap * (rows - 1)) / rows), cw = (e.w - 3 * 12) / 4;
+      const ch = Math.min(Math.max(110 * e.h / 360, 72), (e.h - gap * (rows - 1)) / rows), cw = (e.w - 3 * 12) / 4;
       const y0 = e.y + (e.h - rows * ch - (rows - 1) * gap) / 2;
       this.cells = [];
       for (let i = 0; i < n; i++) {
@@ -121,9 +149,9 @@
         const tc = state === 'cur' ? t.c.curtext : (t.c.cellText || t.c.fg), nc = state === 'cur' ? t.c.curtext : t.c.dim;
         ctx.globalAlpha = state === 'cur' ? .65 : 1; this.text(ctx, String(bb.secIdx + 1), x + 12, y + ch * .24, t.f.label(Math.max(12, ch * .15)), nc, { noStroke: true }); ctx.globalAlpha = 1;
         const cy = y + ch / 2 + ch * .13;
-        if (bb.chords.length <= 1) this.text(ctx, bb.chords[0] || '', x + cw / 2, cy, t.f.labelB(Math.min(46, ch * .36)), tc, { align: 'center', maxw: cw - 20 });
+        if (bb.chords.length <= 1) this.text(ctx, bb.chords[0] || '', x + cw / 2, cy, t.f.labelB(Math.min(54, ch * .44)), tc, { align: 'center', maxw: cw - 20 });
         else {
-          bb.chords.slice(0, 2).forEach((cn, j) => { ctx.globalAlpha = (k === bi && half !== j) ? .45 : 1; this.text(ctx, cn, x + cw * (.27 + .46 * j), cy, t.f.labelB(Math.min(34, ch * .28)), tc, { align: 'center', maxw: cw * .44 }); ctx.globalAlpha = 1; });
+          bb.chords.slice(0, 2).forEach((cn, j) => { ctx.globalAlpha = (k === bi && half !== j) ? .45 : 1; this.text(ctx, cn, x + cw * (.27 + .46 * j), cy, t.f.labelB(Math.min(40, ch * .34)), tc, { align: 'center', maxw: cw * .44 }); ctx.globalAlpha = 1; });
           ctx.strokeStyle = nc; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + cw / 2 + 8, y + ch * .3); ctx.lineTo(x + cw / 2 - 8, y + ch * .75); ctx.stroke();
         }
         if (k === bi) this.curCell = [x, y, cw, ch];
@@ -152,7 +180,7 @@
       if ((e = this.el('beats')) && !pastEnd) this.beats(ctx, e, beat, this.nbOf(b));
       if (this.curCell && this.el('chart') && !pastEnd) { const [x, y, w, h] = this.curCell; ctx.fillStyle = t.c.curtext; ctx.globalAlpha = .85; ctx.fillRect(x + 12, y + h - 14 * h / 110, (w - 24) * beat / this.nbOf(b), Math.max(3, 5 * h / 110)); ctx.globalAlpha = 1; }
       for (const p of this.layout) if (p.on && p.id.startsWith('panel:')) this.panel(ctx, p, st, g);
-      if ((e = this.el('melodyLabel'))) { const m = this.melodyAt(st); if (m) this.text(ctx, 'MELODY  ·  ' + m.toUpperCase(), e.x, e.y + e.h * .72, t.f.labelB(e.h * .6), t.c.fg2, { ls: 4, maxw: e.w }); }
+      if ((e = this.el('melodyLabel'))) { if (b.cue && !this.el('lesson')) this.text(ctx, (b.cue + '  ·  ' + (b.note || '')).toUpperCase(), e.x, e.y + e.h * .72, t.f.labelB(e.h * .6), t.c.acc, { ls: 3, maxw: e.w + 300 }); else { const m = this.melodyAt(st); if (m) this.text(ctx, 'MELODY  ·  ' + m.toUpperCase(), e.x, e.y + e.h * .72, t.f.labelB(e.h * .6), t.c.fg2, { ls: 4, maxw: e.w }); } }
       const fade = Math.min(1, Math.max(0, (T - (this.CARD0 - .8)) / .8)); if (fade > 0) { ctx.globalAlpha = fade; ctx.drawImage(this.bg(), 0, 0); ctx.globalAlpha = 1; }
     }
     nbOf(b) { return beatsOf(b); }
@@ -183,26 +211,34 @@
     // ---------- instrument panels ----------
     panel(ctx, p, st, g) {
       const s = this.song;
-      if (p.track === 'melody') return this.fret(ctx, p, st, g, s.melodyTuning, Math.max(12, Math.min(24, s.melodyMaxFret + 1)), this.melodyNotes(st), null);
+      if (p.track === 'melody') return this.fret(ctx, p, st, g, s.melodyTuning, p.frets || Math.max(12, Math.min(24, s.melodyMaxFret + 1)), this.melodyNotes(st), null);
       const tr = s.tracks.find(t => t.id === p.track); if (!tr) return;
       const view = p.view || tr.view;
       const t0 = this.tm.tick(st - this.off - 1.2), t1 = this.tm.tick(st - this.off + .7);
       const notes = tr.notesInRange(t0, t1).map(n => ({ n, s0: this.tm.sec(n.tick) + this.off, s1: this.tm.sec(n.tick + n.dur) + this.off }));
       if (view === 'drums') return this.drums(ctx, p, st, notes, tr);
       if (view === 'piano') return this.piano(ctx, p, st, notes, tr);
-      return this.fret(ctx, p, st, g, tr.tuning.length ? tr.tuning : [64, 59, 55, 50, 45, 40], Math.max(12, Math.min(24, (tr.maxFret || 12) + 1)), notes, tr);
+      return this.fret(ctx, p, st, g, tr.tuning.length ? tr.tuning : [64, 59, 55, 50, 45, 40], p.frets || Math.max(12, Math.min(24, (tr.maxFret || 12) + 1)), notes, tr);
+    }
+    voicingFor(name) {
+      const k = 'v:' + name; if (this.cache.has(k)) return this.cache.get(k);
+      let v = null; const c = VP.parseChord(name);
+      const src = (this.song.chordShapes && this.song.chordShapes[name]) || (VP.LIB && c ? (VP.LIB.bestVoicing(name, 3) || {}).notes : null);
+      if (src && c) { const DG = { 0: 'R', 1: '♭9', 2: '9', 3: '♭3', 4: '3', 5: '4', 6: '♭5', 7: '5', 8: '♯5', 9: '6', 10: '♭7', 11: '7' }; v = src.map(n => { const d = ((n.pitch - c.root) % 12 + 12) % 12; return { s: n.s, f: n.f, label: DG[d], root: d === 0 }; }); }
+      this.cache.set(k, v); return v;
     }
     melodyNotes(st) {
       let lo = 0, hi = this.melS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.melS[m] < st - 2) lo = m + 1; else hi = m; }
       const out = []; for (let i = lo; i < this.mel.length && this.mel[i].s0 < st + .9; i++) out.push(this.mel[i]); return out;
     }
-    panelTitle(ctx, p, name) { const t = this.theme; this.text(ctx, name.toUpperCase(), p.x + 14, p.y + 22, t.f.labelB(18), t.c.fg2, { ls: 3, maxw: p.w * .6 }); }
+    panelTitle(ctx, p, name) { const t = this.theme; this.text(ctx, name.toUpperCase(), p.x + 14, p.y + 23, t.f.labelB(22), t.c.fg, { ls: 2, maxw: p.w * .7 }); }
     fret(ctx, p, st, g, tuning, NF, notes, tr) {
-      const t = this.theme, ns = tuning.length, key = `f:${p.id}:${p.x}:${p.y}:${p.w}:${p.h}:${ns}:${NF}:${tuning.join()}`;
-      const top0 = p.y + (p.title ? 30 : 14), numsH = Math.min(46, p.h * .12), bot0 = p.y + p.h - numsH;
+      const t = this.theme, ns = tuning.length, L = !!p.lefty, key = `f:${p.id}:${p.x}:${p.y}:${p.w}:${p.h}:${ns}:${NF}:${tuning.join()}:${L}:${p.title}`;
+      const top0 = p.y + (p.title ? 34 : 14), numsH = Math.min(46, p.h * .12), bot0 = p.y + p.h - numsH;
       const X0 = p.x + 44, X1 = p.x + p.w - 10;
-      const fx = f => { const real = (1 - Math.pow(2, -f / 12)) / (1 - Math.pow(2, -NF / 12)), lin = f / NF; return X0 + 60 + (X1 - X0 - 60) * (.55 * real + .45 * lin); };
-      const nx = f => f <= 0 ? fx(0) - 16 : (fx(f - 1) + fx(f)) / 2;
+      const fx0 = f => { const real = (1 - Math.pow(2, -f / 12)) / (1 - Math.pow(2, -NF / 12)), lin = f / NF; return X0 + 60 + (X1 - X0 - 60) * (.55 * real + .45 * lin); };
+      const fx = f => L ? X0 + X1 - fx0(f) + 30 : fx0(f);
+      const nx = f => f <= 0 ? fx(0) - (L ? -16 : 16) : (fx(f - 1) + fx(f)) / 2;
       const sy = sIdx => top0 + 20 + (sIdx - 1) * (bot0 - top0 - 40) / Math.max(1, ns - 1);
       if (!this.cache.has(key)) {
         const c = this.canvas(this.W, this.H), x = c.getContext('2d');
@@ -211,24 +247,37 @@
         [3, 5, 7, 9, 15, 17, 19, 21].forEach(f => { if (f <= NF) { x.beginPath(); x.arc(nx(f), mid, 9, 0, TAU); x.globalAlpha = .45; x.fillStyle = t.c.dim; x.fill(); x.globalAlpha = 1; } });
         if (NF >= 12) [-46, 46].forEach(o => { x.beginPath(); x.arc(nx(12), mid + o * (bot - top) / 250, 9, 0, TAU); x.globalAlpha = .45; x.fillStyle = t.c.dim; x.fill(); x.globalAlpha = 1; });
         x.fillStyle = t.c.fg; x.globalAlpha = .9; x.fillRect(fx(0) - 5, top, 10, bot - top); x.globalAlpha = 1;
-        for (let f = 1; f <= NF; f++) { x.globalAlpha = .55; x.fillStyle = t.c.line === 'rgba(0,0,0,0)' ? t.c.dim : t.c.line; x.fillRect(fx(f) - 1.5, top, 3, bot - top); x.globalAlpha = 1; this.text(x, String(f), nx(f), bot0 + numsH * .62, t.f.label(Math.min(20, numsH * .45)), t.c.dim, { align: 'center', noStroke: true }); }
-        for (let si = 1; si <= ns; si++) { x.globalAlpha = .75; x.fillStyle = t.c.fg2; const th = 1.4 + si * 2.2 / ns; x.fillRect(fx(0), sy(si) - th / 2, X1 - fx(0), th); x.globalAlpha = 1; const ls = Math.max(9, Math.min(18, (sy(2) - sy(1)) * .85)); this.text(x, VP.noteName(tuning[si - 1], null).replace('#', '♯'), p.x + 18, sy(si) + ls * .36, t.f.labelB(ls), t.c.dim, { align: 'center', noStroke: true }); }
+        for (let f = 1; f <= NF; f++) { x.globalAlpha = .55; x.fillStyle = t.c.line === 'rgba(0,0,0,0)' ? t.c.dim : t.c.line; x.fillRect(fx(f) - 1.5, top, 3, bot - top); x.globalAlpha = 1; this.text(x, String(f), nx(f), bot0 + numsH * .66, t.f.labelB(Math.min(26, numsH * .55)), t.c.fg2, { align: 'center', noStroke: true }); }
+        for (let si = 1; si <= ns; si++) { x.globalAlpha = .75; x.fillStyle = t.c.fg2; const th = 1.4 + si * 2.2 / ns; const a0 = L ? X0 + 40 : fx(0), a1 = L ? fx(0) : X1; x.fillRect(a0, sy(si) - th / 2, a1 - a0, th); x.globalAlpha = 1; const ls = Math.max(10, Math.min(24, (sy(2) - sy(1)) * .85)); this.text(x, VP.noteName(tuning[si - 1], null).replace('#', '♯'), L ? p.x + p.w - 20 : p.x + 20, sy(si) + ls * .36, t.f.labelB(ls), t.c.fg2, { align: 'center', noStroke: true, fixed: true }); }
         this.cache.set(key, c);
       }
       ctx.drawImage(this.cache.get(key), 0, 0);
       if (p.title && tr) this.panelTitle(ctx, p, tr.name);
       const theme = t, dot = (x, y, r, fill, stroke, lw) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 3; ctx.stroke(); } };
       const R = Math.min(21, (bot0 - top0 - 40) / Math.max(1, ns - 1) * .48);
-      if (p.tones && g.chord) {                                   // faint chord tones
-        const c = VP.parseChord(g.chord); if (c) { const pcs = new Set(c.iv.map(i => (c.root + i) % 12));
-          for (let si = 1; si <= ns; si++) for (let f = 0; f <= NF; f++) { const pc = (tuning[si - 1] + f) % 12; if (pcs.has(pc)) { ctx.globalAlpha = pc === c.root ? .45 : .28; dot(nx(f), sy(si), pc === c.root ? 9 : 7, t.c.acc); } } ctx.globalAlpha = 1; }
+      const bar = this.song.bars[g.bar], std = ns === 6 && tuning.join() === '64,59,55,50,45,40';
+      const mark = (list, strong) => {
+        for (const m of list) {
+          if (m.s < 1 || m.s > ns || m.f < 0 || m.f > NF) continue;
+          const x = nx(m.f), y = sy(m.s), rr = R * (strong ? .86 : .82);
+          ctx.globalAlpha = strong ? .95 : .8; dot(x, y, rr, m.root ? t.c.acc : t.c.box, m.root ? t.c.acc : t.c.fg2, 2.5);
+          ctx.globalAlpha = 1; if (m.label) this.text(ctx, m.label, x, y + rr * .38, t.f.labelB(rr * (m.label.length > 2 ? .7 : m.label.length > 1 ? .88 : 1.05)), m.root ? t.c.curtext : t.c.fg, { align: 'center', noStroke: true, fixed: true });
+        }
+        ctx.globalAlpha = 1;
+      };
+      if (!tr && bar && bar.shape && std && !p.noShape) mark(bar.shape, true);
+      else if (p.tones && g.chord) {
+        const v = std ? this.voicingFor(g.chord) : null;
+        if (v) mark(v, false);
+        else { const c = VP.parseChord(g.chord); if (c) { const pcs = new Set(c.iv.map(i => (c.root + i) % 12));
+          for (let si = 1; si <= ns; si++) for (let f = 0; f <= NF; f++) { const pc = (tuning[si - 1] + f) % 12; if (pcs.has(pc)) { ctx.globalAlpha = pc === c.root ? .45 : .28; dot(nx(f), sy(si), pc === c.root ? 9 : 7, t.c.acc); } } ctx.globalAlpha = 1; } }
       }
       const dense = notes.length > 40;
       for (const m of notes) {
         const n = m.n; if (n.string < 1 || n.string > ns) continue;
         let x = nx(n.fret), y = sy(n.string); const fxs = n.fx || {};
-        if (m.s0 > st) { const u = 1 - (m.s0 - st) / .9; if (u < 0) continue; ctx.globalAlpha = 1; dot(x, y, R * .76 + 22 * (1 - u), null, hexA(t.c.acc, .2 + .6 * u), 3); continue; }
-        if (st >= m.s1) { const a = 1 - (st - m.s1) / (dense ? .5 : 1.2); if (a <= 0) continue; ctx.globalAlpha = .45 * a; dot(x, y, R * .62, t.c.acc); ctx.globalAlpha = 1; continue; }
+        if (m.s0 > st) { if (p.noRings) continue; const u = 1 - (m.s0 - st) / .9; if (u < 0) continue; ctx.globalAlpha = 1; dot(x, y, R * .76 + 22 * (1 - u), null, hexA(t.c.acc, .2 + .6 * u), 3); continue; }
+        if (st >= m.s1) { if (p.noTrail) continue; const a = 1 - (st - m.s1) / (dense ? .5 : 1.2); if (a <= 0) continue; ctx.globalAlpha = .45 * a; dot(x, y, R * .62, t.c.acc); ctx.globalAlpha = 1; continue; }
         const fr = (st - m.s0) / Math.max(.01, m.s1 - m.s0);
         if (fxs.slideTo != null && (fxs.slide === 1 || fxs.slide === 2) && fr > .4) x = nx(n.fret + (fxs.slideTo - n.fret) * Math.min(1, (fr - .4) / .6));
         else if (fxs.slide >= 3 && fr > .7) { x = nx(Math.max(0, n.fret + (fxs.slide === 3 || fxs.slide === 6 ? 1 : -1) * 3 * (fr - .7) / .3)); ctx.globalAlpha = 1 - (fr - .7) / .3 * .7; }
@@ -241,8 +290,9 @@
         if (fxs.harm) { ctx.beginPath(); ctx.moveTo(x, yy - r * 1.2); ctx.lineTo(x + r * 1.2, yy); ctx.lineTo(x, yy + r * 1.2); ctx.lineTo(x - r * 1.2, yy); ctx.closePath(); ctx.fillStyle = t.c.cur; ctx.fill(); ctx.strokeStyle = t.c.curtext; ctx.lineWidth = 2.5; ctx.stroke(); }
         else dot(x, yy, r, t.c.cur, t.c.curtext, 2.5);
         if (fxs.tap) dot(x, yy, r * 1.45, null, t.c.acc, 3);
-        const label = fxs.dead ? '×' : VP.noteName(n.pitch + Math.round(semi), this.song.key);
-        this.text(ctx, label, x, yy + r * .36, t.f.labelB(r * (label.length > 1 ? .86 : 1.05)), t.c.curtext, { align: 'center', noStroke: true });
+        const DGL = ['1', '♭2', '2', '♭3', '3', '4', '♭5', '5', '♭6', '6', '♭7', '7'];
+        const label = fxs.dead ? '×' : p.labels === 'none' ? '' : p.labels === 'degree' ? DGL[((n.pitch + Math.round(semi) - this.song.key.tonic) % 12 + 12) % 12] : VP.noteName(n.pitch + Math.round(semi), this.song.key);
+        this.text(ctx, label, x, yy + r * .36, t.f.labelB(r * (label.length > 1 ? .86 : 1.05)), t.c.curtext, { align: 'center', noStroke: true, fixed: true });
         const tag = [fxs.tap ? 'T' : '', fxs.hp ? 'h/p' : '', fxs.pm ? 'PM' : '', fxs.harm ? 'harm' : ''].filter(Boolean).join(' ');
         if (tag) this.text(ctx, tag, x + r * 1.2, yy - r * 1.05, t.f.labelB(Math.max(12, r * .62)), t.c.acc, { noStroke: true });
         if (fxs.bend && Math.abs(semi) > .1) this.text(ctx, (semi > 0 ? '↑' : '↓') + fmtBend(Math.abs(semi)), x, yy - r * 1.6, t.f.labelB(Math.max(13, r * .72)), t.c.acc, { align: 'center', noStroke: true });

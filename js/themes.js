@@ -72,6 +72,23 @@
       for (let i = 0; i < w - 6; i += 12) { ctx.moveTo(x + i, y + 6); ctx.lineTo(x + i + 6, y + 12); ctx.lineTo(x + i + 12, y + 6); } ctx.stroke();
     }
   });
+  // Polished: clean studio look, flat and high-contrast (nothing hand-drawn)
+  T.push({
+    id: 'polished', name: 'Polished (clean studio)', entry: 'rise',
+    c: { bg: '#0e141f', fg: '#ffffff', fg2: '#d4dceb', dim: '#8693ab', acc: '#ffb23e', box: '#18212f', line: '#2b3850', cur: '#2f7df6', curtext: '#ffffff' },
+    f: { title: F(800, 'Inter, sans-serif'), label: F(600, 'Inter, sans-serif'), labelB: F(800, 'Inter, sans-serif'), chord: F(800, 'Inter, sans-serif') },
+    bg(ctx, W, H) {
+      const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#121b2a'); g.addColorStop(1, '#0a0f18'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const r = ctx.createRadialGradient(W * .3, 260, 0, W * .3, 260, 900); r.addColorStop(0, 'rgba(47,125,246,.10)'); r.addColorStop(1, 'rgba(47,125,246,0)'); ctx.fillStyle = r; ctx.fillRect(0, 0, W, H);
+    },
+    chord: letter({ font: F(800, 'Inter, sans-serif'), fill: '#ffffff', shadow: [0, .03, 18, 'rgba(0,0,0,.45)'] }),
+    cell(ctx, x, y, w, h, state) {
+      const cur = state === 'cur';
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4; rr(ctx, x, y, w, h, 14); ctx.fillStyle = cur ? this.c.cur : this.c.box; ctx.fill(); ctx.restore();
+      rr(ctx, x, y, w, h, 14); ctx.strokeStyle = cur ? '#8fb8ff' : this.c.line; ctx.lineWidth = cur ? 2.5 : 1.5; ctx.stroke();
+      if (state === 'past') { ctx.globalAlpha = .35; rr(ctx, x, y, w, h, 14); ctx.fillStyle = this.c.bg; ctx.fill(); ctx.globalAlpha = 1; }
+    }
+  });
   // 2. 1920s Newsreel
   T.push({
     id: 'newsreel', name: '1920s Newsreel', entry: 'slam', overlay: 'film',

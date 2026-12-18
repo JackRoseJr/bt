@@ -249,6 +249,8 @@
     if (HAND[n]) { const t = VP.THEMES.find(x => x.id === HAND[n]); if (t) { t.num = n; t.name = NAMES[n] || t.name; all.push(t); } }
     else if (byNum[n]) all.push(build(byNum[n]));
   }
-  VP.THEMES.length = 0; all.forEach(t => VP.THEMES.push(t));
-  VP.THEMES.sort((a, b) => (a.id === 'papercut' ? -1 : b.id === 'papercut' ? 1 : (+a.num) - (+b.num)));
+  const extra = VP.THEMES.filter(t => t.id === 'polished');
+  VP.THEMES.length = 0; all.concat(extra).forEach(t => VP.THEMES.push(t));
+  const ORDER = id => id === 'papercut' ? -2 : id === 'polished' ? -1 : 0;
+  VP.THEMES.sort((a, b) => (ORDER(a.id) - ORDER(b.id)) || ((+a.num || 0) - (+b.num || 0)));
 })(typeof window !== 'undefined' ? window : globalThis);

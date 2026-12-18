@@ -130,6 +130,78 @@
   }
   VP.finger = finger;
 
+  function fingerTrack(tr, nm) {
+    const isBass = (tr.program >= 32 && tr.program <= 39) || /bass/i.test(nm || tr.name);
+    if (!tr.tuning || !tr.tuning.length) tr.tuning = (isBass ? BASS : GUITAR).slice();
+    const todo = tr.notes.filter(n => !(n.string >= 1 && n.fret >= 0));
+    if (!todo.length) return;
+    const groups = groupOnsets(todo);
+    for (const g of groups) g.sort((a, b) => b.pitch - a.pitch);
+    finger(groups.map(g => g[0]), tr.tuning);
+    for (const g of groups) {                          // other chord notes: nearest free strings
+      const used = new Set([g[0].string]);
+      for (const n of g.slice(1)) {
+        let best = null;
+        tr.tuning.forEach((o, si) => { const f = n.pitch - o; if (f >= 0 && f <= 24 && !used.has(si + 1)) { const d = Math.abs(f - g[0].fret); if (!best || d < best.d) best = { s: si + 1, f, d }; } });
+        if (!best) tr.tuning.forEach((o, si) => { const f = n.pitch - o; if (f >= 0 && f <= 24) { const d = Math.abs(f - g[0].fret) + 50; if (!best || d < best.d) best = { s: si + 1, f, d }; } });
+        if (best) { n.string = best.s; n.fret = best.f; used.add(best.s); } else { n.string = 1; n.fret = Math.max(0, n.pitch - tr.tuning[0]); }
+      }
+    }
+  }
+
+  // ---------- built-in library: generated data -> Song ----------
+  VP.fromData = function (d) {
+    const barT = Math.round(d.ts.num * PPQ * 4 / d.ts.den), tracks = [];
+    d.tracks.forEach(t => {
+      if (!t.notes.length) return;
+      const id = tracks.length, isPerc = !!t.isPerc;
+      const notes = t.notes.map(n => ({ tick: Math.round(n.tick), dur: Math.max(1, Math.round(n.dur)), pitch: n.pitch, vel: n.vel, string: n.s || 0, fret: n.f == null ? -1 : n.f, fx: n.fx ? Object.assign({}, n.fx) : {}, perc: -1 }))
+        .sort((a, b) => a.tick - b.tick || b.pitch - a.pitch);
+      const tr = { id, name: t.name, program: t.program || 0, isPerc, tuning: t.tuning ? t.tuning.slice() : [], capo: 0, hasTab: false, notes, volume: t.volume ?? .85, pan: t.pan ?? 0, channel: isPerc ? 9 : (id >= 9 ? id + 1 : id) };
+      tr.view = isPerc ? 'drums' : (t.view || viewFor(tr));
+      if (tr.view === 'fret') { fingerTrack(tr, t.name); tr.hasTab = true; }
+      if (t.lead) tr.isLead = true;
+      tracks.push(tr);
+    });
+    const bars = d.bars.map((b, i) => ({ tick0: i * barT, tick1: (i + 1) * barT, num: d.ts.num, den: d.ts.den, mb: i, secName: b.secStart ? b.sec : null, chords: [] }));
+    const synthEvents = [];
+    tracks.forEach(tr => {
+      synthEvents.push({ t: 'prog', tick: 0, ch: tr.channel, prog: tr.program, perc: tr.isPerc });
+      tr.notes.forEach(n => {
+        synthEvents.push({ t: 'on', tick: n.tick, ch: tr.channel, key: n.pitch, vel: n.vel ?? .8 }); synthEvents.push({ t: 'off', tick: n.tick + n.dur, ch: tr.channel, key: n.pitch });
+        const bp = n.fx.bend; if (bp && bp.length) for (let i = 0; i < bp.length; i++) { const [f0, v0] = bp[i], nx = bp[i + 1]; const k = nx ? 4 : 1; for (let j = 0; j < k; j++) { const u = j / k, f = nx ? f0 + (nx[0] - f0) * u : f0, v = nx ? v0 + (nx[1] - v0) * u : v0; synthEvents.push({ t: 'nbend', tick: n.tick + Math.round(f * n.dur), ch: tr.channel, key: n.pitch, v: v / 16 }); } }
+      });
+    });
+    synthEvents.sort((a, b) => a.tick - b.tick || (a.t === 'prog' ? -1 : b.t === 'prog' ? 1 : 0));
+    const song = finish({ title: d.title, artist: '', tempos: [{ tick: 0, bpm: d.bpm }], bars, tracks, tabChords: new Map(), synthEvents, source: 'library' });
+    song.bars.forEach((b, i) => { const src = d.bars[i]; if (!src) return; b.chords = src.chords.slice(); b.chordSource = 'library'; if (src.cue) b.cue = src.cue; if (src.note) b.note = src.note; if (src.shape) b.shape = src.shape; });
+    song.chordSource = 'library';
+    song.key = keyInfo(d.tonic, !!d.minor); song.scale = d.scaleText || scaleText(song.key);
+    song.lesson = d.lesson || null; song.libMeta = d.meta || null; song.chordShapes = d.chordShapes || null;
+    const lead = tracks.find(t => t.isLead); song.leadId = lead ? lead.id : null;
+    song.shapeMax = 0; song.bars.forEach(b => (b.shape || []).forEach(n => { if (n.f > song.shapeMax) song.shapeMax = n.f; }));
+    const orig = song.buildMelody;
+    song.buildMelody = function (t) { const id = t == null && song.leadId != null ? song.leadId : t, r = orig(id); const ft = tracks.find(x => x.id === id); if (ft && ft.tuning && ft.tuning.length) song.melodyTuning = ft.tuning; song.melodyMaxFret = Math.max(song.melodyMaxFret || 0, song.shapeMax || 0); return r; };
+    song.indexSections(); song.buildMelody();
+    song.fileBase = d.meta ? d.meta.name : d.title;
+    return song;
+  };
+
+  // MIDI file of any song (tempo, time signature, sections as markers, every track)
+  VP.toMidi = function (song) {
+    const MidiCls = root.Midi && root.Midi.Midi ? root.Midi.Midi : root.Midi, m = new MidiCls(), k = m.header.ppq / PPQ;
+    song.tempos.forEach(t => m.header.tempos.push({ ticks: Math.round(t.tick * k), bpm: t.bpm }));
+    const b0 = song.bars[0]; m.header.timeSignatures.push({ ticks: 0, timeSignature: [b0.num, b0.den], measures: 0 });
+    song.bars.forEach(b => { if (b.secStart && b.sec) m.header.meta.push({ type: 'marker', text: b.sec, ticks: Math.round(b.tick0 * k) }); });
+    m.header.name = song.title || ''; m.header.update();
+    song.tracks.forEach(tr => {
+      const t = m.addTrack(); t.name = tr.name; t.channel = tr.isPerc ? 9 : (tr.channel != null && tr.channel !== 9 ? tr.channel % 16 : tr.id % 9);
+      if (!tr.isPerc) t.instrument.number = tr.program || 0;
+      tr.notes.forEach(n => t.addNote({ midi: n.pitch, ticks: Math.round(n.tick * k), durationTicks: Math.max(1, Math.round(n.dur * k)), velocity: Math.max(.05, Math.min(1, n.vel ?? .8)) }));
+    });
+    return m.toArray();
+  };
+
   // ---------- GP import ----------
   function fromGP(bytes, name) {
     const at = root.alphaTab;
@@ -208,7 +280,7 @@
       if (e instanceof at.midi.NoteOnEvent) out.push({ t: 'on', tick: e.tick, ch: e.channel, key: e.noteKey, vel: e.noteVelocity });
       else if (e instanceof at.midi.NoteOffEvent) out.push({ t: 'off', tick: e.tick, ch: e.channel, key: e.noteKey });
       else if (e instanceof at.midi.PitchBendEvent) out.push({ t: 'bend', tick: e.tick, ch: e.channel, v: (e.value - 8192) / 8192 });
-      else if (at.midi.NoteBendEvent && e instanceof at.midi.NoteBendEvent) out.push({ t: 'nbend', tick: e.tick, ch: e.channel, key: e.noteKey, v: (e.value - 8192) / 8192 });
+      else if (at.midi.NoteBendEvent && e instanceof at.midi.NoteBendEvent) out.push({ t: 'nbend', tick: e.tick, ch: e.channel, key: e.noteKey, v: e.value > 16383 ? (e.value - 2147483648) / 2147483648 : (e.value - 8192) / 8192 });
       else if (e instanceof at.midi.ProgramChangeEvent) out.push({ t: 'prog', tick: e.tick, ch: e.channel, prog: e.program });
       else if (e instanceof at.midi.ControlChangeEvent && (e.controller === 7 || e.controller === 10)) out.push({ t: e.controller === 7 ? 'vol' : 'pan', tick: e.tick, ch: e.channel, v: e.value / 127 });
     }
@@ -235,21 +307,7 @@
       notes.forEach(n => { endTick = Math.max(endTick, n.tick + n.dur); });
       const tr = { id: tracks.length, name: nm, program: t.instrument.number, isPerc, tuning: [], capo: 0, hasTab: false, notes, volume: 0.85, pan: 0, channel: t.channel };
       tr.view = viewFor(tr);
-      if (tr.view === 'fret') {
-        const isBass = (tr.program >= 32 && tr.program <= 39) || /bass/i.test(nm);
-        tr.tuning = (isBass ? BASS : GUITAR).slice();
-        const groups = groupOnsets(notes);
-        for (const g of groups) g.sort((a, b) => b.pitch - a.pitch);
-        finger(groups.map(g => g[0]), tr.tuning);
-        for (const g of groups) {                          // other chord notes: nearest free strings
-          const used = new Set([g[0].string]);
-          for (const n of g.slice(1)) {
-            let best = null;
-            tr.tuning.forEach((o, si) => { const f = n.pitch - o; if (f >= 0 && f <= 24 && !used.has(si + 1)) { const d = Math.abs(f - g[0].fret); if (!best || d < best.d) best = { s: si + 1, f, d }; } });
-            if (best) { n.string = best.s; n.fret = best.f; used.add(best.s); } else { n.string = 1; n.fret = Math.max(0, n.pitch - tr.tuning[0]); }
-          }
-        }
-      }
+      if (tr.view === 'fret') fingerTrack(tr, nm);
       tracks.push(tr);
     });
     // bars from time signatures
